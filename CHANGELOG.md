@@ -6,6 +6,7 @@
   scopes, for each issuer. The defaults are the names used until now.
 - `AUTH_SUBJECT_CLAIM` names the claim with the user identifier in `Ctx.Subject`.
 - `Ctx.Roles` and `Ctx.Scopes`.
+- 0.5.1: works with Pinto21 1.0.1, where a package owns its variables.
 
 ## 0.4
 

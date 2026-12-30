@@ -60,7 +60,7 @@ func new_issuer(name: string, prefix: string) : *issuer {
 func new_auth() : auth {
     a := auth{ off: Env("AUTH", "on") == "off" }
     if (a.off) { return a }
-    jwt.Leeway = 30
+    jwt.SetLeeway(30)
     list := Env("AUTH_ISSUERS", "")
     if (list == "") {
         if (Env("AUTH_ISSUER", "") == "") { return a }
