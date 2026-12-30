@@ -4,6 +4,7 @@
 
 - `Route.Audit` records who did what in a route, with refusals and failures.
   `Request.Audit` adds details to the record.
+- 0.7.1: `p21.mod` says that the package needs Pinto21 1.1 or newer.
 
 ## 0.6
 
