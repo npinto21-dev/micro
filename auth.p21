@@ -1,0 +1,188 @@
+package micro@0.3
+
+use p21.http
+use p21.json
+use p21.jwt
+use p21.crypto
+use p21.encoding
+use p21.str
+use p21.time
+use p21.async
+
+// ---- autenticação: tokens JWT de fornecedores OIDC (Keycloak, Entra ID, Auth0, ...) -------------
+//
+// Um fornecedor:   AUTH_ISSUER, AUTH_AUDIENCE
+// Vários:          AUTH_ISSUERS=staff,customers
+//                  AUTH_STAFF_ISSUER, AUTH_STAFF_AUDIENCE, AUTH_CUSTOMERS_ISSUER, ...
+//
+// Só se aceitam os desta lista: o "iss" do token escolhe um deles, e nunca um
+// endereço a contactar. Cada um tem as suas chaves e audiências (várias
+// separadas por vírgulas). As chaves vêm do discovery (ou de
+// AUTH[_NOME]_JWKS_URL), ficam em cache e são renovadas quando mudam. Para
+// desenvolver sem autenticação é preciso dizê-lo: AUTH=off.
+
+const REFRESH_MS := 600000           // renovar as chaves (uma revogada deixa de valer)
+const MIN_REFRESH_MS := 10000        // um kid desconhecido não serve para martelar o issuer
+
+type authKey {
+    key: crypto.PublicKey
+    algs: string[]
+}
+
+type issuer {
+    name: string                     // "staff"; "default" com um só fornecedor
+    issuer: string
+    audiences: string[]
+    jwks: string
+    keys: map[string]authKey
+    at: int                          // última renovação com sucesso
+    tried: int
+    busy: bool
+    client: http.Client
+}
+
+type auth {
+    off: bool
+    issuers: map[string]*issuer      // pelo valor exato do "iss"
+}
+
+func new_issuer(name: string, prefix: string) : *issuer {
+    a := new(issuer)
+    a.name = name
+    a.issuer = EnvRequired(prefix + "_ISSUER")
+    for (x in str.Split(EnvRequired(prefix + "_AUDIENCE"), ",")) { if (str.Trim(x) != "") { a.audiences.push(str.Trim(x)) } }
+    a.jwks = Env(prefix + "_JWKS_URL", "")
+    a.client = http.NewClient()
+    a.client.TimeoutMs = 5000
+    return a
+}
+
+func new_auth() : auth {
+    a := auth{ off: Env("AUTH", "on") == "off" }
+    if (a.off) { return a }
+    jwt.Leeway = 30
+    list := Env("AUTH_ISSUERS", "")
+    if (list == "") {
+        if (Env("AUTH_ISSUER", "") == "") { return a }        // só serve se tudo for anónimo (check_access)
+        i, err := new_issuer("default", "AUTH")
+        if (err != null) { error(err) }
+        a.issuers[i.issuer] = i
+        return a
+    }
+    if (Env("AUTH_ISSUER", "") != "") { error("use AUTH_ISSUER or AUTH_ISSUERS, not both", "config") }
+    for (raw in str.Split(list, ",")) {
+        name := str.Trim(raw)
+        i, err := new_issuer(name, "AUTH_" + str.Replace(str.Upper(name), "-", "_"))
+        if (err != null) { error(err) }
+        if (a.issuers.has(i.issuer)) { error($"%i.issuer is configured twice in AUTH_ISSUERS", "config") }
+        a.issuers[i.issuer] = i
+    }
+    return a
+}
+
+func (a: auth) named(name: string) : bool {
+    for (_, i in a.issuers) { if (i.name == name) { return true } }
+    return false
+}
+
+func (a: *issuer) fetch(url: string) : json.Value {
+    r, err := a.client.Get(url)
+    if (err != null) { error($"%url: %1", err.message, "unavailable") }
+    if (r.Status != 200) { error($"%url: HTTP %1", r.Status, "unavailable") }
+    v, jerr := json.Parse(r.Body#string)
+    if (jerr != null) { error($"%url: %1", jerr.message, "unavailable") }
+    return v
+}
+
+func (a: *issuer) discover() : json.Value {
+    base := a.issuer
+    if (str.EndsWith(base, "/")) { base = str.Sub(base, 0, len(base) - 1) }
+    d, err := a.fetch(base + "/.well-known/openid-configuration")
+    if (err != null) { error(err) }
+    if (d.Get("issuer").Str() != a.issuer) { error("the discovery document has another issuer", "unavailable") }
+    return d
+}
+
+func (a: *issuer) load_keys() {
+    if (a.jwks == "") {
+        d, derr := a.discover()
+        if (derr != null) { error(derr) }
+        a.jwks = d.Get("jwks_uri").Str()
+    }
+    v, err := a.fetch(a.jwks)
+    if (err != null) { error(err) }
+    fresh : map[string]authKey = {}
+    for (k in v.Get("keys").Items) {
+        use_ := k.Get("use").Str()
+        if (use_ != "" and use_ != "sig") { continue }
+        pem, perr := jwk_pem(k)
+        if (perr != null) { continue }                 // tipos que não usamos (OKP, ...)
+        key, kerr := crypto.ParsePublicKey(pem)
+        if (kerr != null) { continue }
+        fresh[k.Get("kid").Str()] = authKey{ key: key, algs: jwk_algs(k) }
+    }
+    if (len(fresh) == 0) { error($"%a.jwks: no usable keys", "unavailable") }
+    for (_, old in a.keys) { old.key.Free() }
+    a.keys = fresh
+    a.at = time.NowMs()
+}
+
+// A chave de um kid. Vai buscar as chaves se for desconhecido ou se já têm
+// idade; com o issuer em baixo continuam a valer as que temos.
+func (a: *issuer) key_of(kid: string) : authKey {
+    now := time.NowMs()
+    known := a.keys.has(kid)
+    if ((not known or now - a.at > REFRESH_MS) and (a.tried == 0 or now - a.tried > MIN_REFRESH_MS) and not a.busy) {
+        a.busy = true
+        a.tried = now
+        problem := async.Protect(func() {
+            _, err := a.load_keys()
+            if (err != null) { @!"p21-micro: auth keys: %1", err.message }
+        })
+        a.busy = false
+        if (problem != "") { error("could not load the keys", "unavailable") }
+    }
+    for (i := 0; a.busy and not known and i < 500; i++) { async.Sleep(10) else { error("cancelled", "unavailable") } }
+    if (len(a.keys) == 0) { error("no authentication keys yet", "unavailable") }
+    if (not a.keys.has(kid)) { error("unknown signing key", "unauthorized") }
+    return a.keys[kid]
+}
+
+func (a: *issuer) verify(token: string) : json.Value {
+    raw, rerr := encoding.FromBase64URL(str.Split(token, ".")[0])
+    if (rerr != null) { error("malformed token", "unauthorized") }
+    h, herr := json.Parse(raw#string)
+    if (herr != null) { error("malformed token", "unauthorized") }
+    k, kerr := a.key_of(h.Get("kid").Str())
+    if (kerr != null) { error(kerr) }
+    alg := ""
+    for (x in k.algs) { if (x == h.Get("alg").Str()) { alg = x } }
+    if (alg == "") { error("unexpected token algorithm", "unauthorized") }
+    c, err := jwt.VerifyKey(token, alg, k.key)
+    if (err != null) { error(err.message, "unauthorized") }
+    if (not c.Has("exp")) { error("the token has no expiry", "unauthorized") }
+    if (c.Get("iss").Str() != a.issuer) { error("wrong issuer", "unauthorized") }
+    aud := c.Get("aud")
+    ok := aud.Kind == json.STRING and contains(a.audiences, aud.Str())
+    for (x in aud.Items) { if (contains(a.audiences, x.Str())) { ok = true } }
+    if (not ok) { error("wrong audience", "unauthorized") }
+    return c
+}
+
+// Autentica com o fornecedor que o token indica, se for um dos aceites.
+func (s: *Service) authenticate(q: *Request) {
+    h := q.Header("authorization")
+    if (not str.StartsWith(str.Lower(h), "bearer ")) { error("a bearer token is required", "unauthorized") }
+    token := str.Trim(str.Sub(h, 7, len(h)))
+    unverified, derr := jwt.Decode(token)                     // só para escolher as chaves; o verify confirma tudo
+    if (derr != null) { error("malformed token", "unauthorized") }
+    iss := unverified.Get("iss").Str()
+    if (not s.auth.issuers.has(iss)) { error("unknown issuer", "unauthorized") }
+    i := s.auth.issuers[iss]
+    claims, err := i.verify(token)
+    if (err != null) { error(err) }
+    q.Ctx.Claims = claims
+    q.Ctx.Subject = claims.Get("sub").Str()
+    q.Ctx.Issuer = i.name
+    q.Ctx.token = h
+}

@@ -1,0 +1,89 @@
+package micro@0.3
+
+use p21.json
+use p21.crypto
+use p21.encoding
+use p21.str
+
+// ---- chaves públicas em JWK (RFC 7517) → PEM, para o p21.crypto -------------------------------
+
+func der(tag: int, body: u8[]) : u8[] {
+    out : u8[] = [tag#u8]
+    n := len(body)
+    if (n < 128) { out.push(n#u8) } else if (n < 256) {
+        out.push(129)
+        out.push(n#u8)
+    } else {
+        out.push(130)
+        out.push((n / 256)#u8)
+        out.push((n % 256)#u8)
+    }
+    for (b in body) { out.push(b) }
+    return out
+}
+
+func cat(a: u8[], b: u8[]) : u8[] {
+    out := a
+    for (x in b) { out.push(x) }
+    return out
+}
+
+// Inteiro sem sinal: um 0 à frente se o primeiro bit for 1.
+func der_uint(b: u8[]) : u8[] {
+    if (len(b) > 0 and b[0] >= 128) { return der(2, cat([0], b)) }
+    return der(2, b)
+}
+
+func b64url(k: json.Value, name: string) : u8[] {
+    b, err := encoding.FromBase64URL(k.Get(name).Str())
+    if (err != null or len(b) == 0) { error($"JWK: invalid \"%name\"", "auth") }
+    return b
+}
+
+func jwk_pem(k: json.Value) : string {
+    kty := k.Get("kty").Str()
+    algId : u8[] = []
+    bits : u8[] = [0]
+    if (kty == "RSA") {
+        algId = encoding.FromHex("06092a864886f70d0101010500")
+        n, nerr := b64url(k, "n")
+        if (nerr != null) { error(nerr) }
+        e, eerr := b64url(k, "e")
+        if (eerr != null) { error(eerr) }
+        bits = cat(bits, der(48, cat(der_uint(n), der_uint(e))))
+    } else if (kty == "EC") {
+        size := 0
+        switch (k.Get("crv").Str()) {
+        case "P-256" {
+            algId = encoding.FromHex("06072a8648ce3d020106082a8648ce3d030107")
+            size = 32
+        }
+        case "P-384" {
+            algId = encoding.FromHex("06072a8648ce3d020106052b81040022")
+            size = 48
+        }
+        else { error("JWK: unsupported curve", "auth") }
+        }
+        x, xerr := b64url(k, "x")
+        if (xerr != null) { error(xerr) }
+        y, yerr := b64url(k, "y")
+        if (yerr != null) { error(yerr) }
+        if (len(x) != size or len(y) != size) { error("JWK: invalid point", "auth") }
+        bits = cat(cat(cat(bits, [4]), x), y)
+    } else {
+        error($"JWK: unsupported key type \"%kty\"", "auth")
+    }
+    b64 := encoding.Base64(der(48, cat(der(48, algId), der(3, bits))))
+    out := "-----BEGIN PUBLIC KEY-----\n"
+    for (i := 0; i < len(b64); i += 64) { out += str.Sub(b64, i, 64) + "\n" }
+    return out + "-----END PUBLIC KEY-----\n"
+}
+
+// O algoritmo que se aceita com esta chave: é ela que decide, nunca o token.
+func jwk_algs(k: json.Value) : string[] {
+    alg := k.Get("alg").Str()
+    if (alg != "") { return [alg] }
+    if (k.Get("kty").Str() == "RSA") { return ["RS256", "RS384", "RS512"] }
+    if (k.Get("crv").Str() == "P-384") { return ["ES384"] }
+    return ["ES256"]
+}

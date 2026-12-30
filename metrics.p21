@@ -1,0 +1,86 @@
+package micro@0.3
+
+use p21.json
+
+// ---- métricas (OTLP, acumuladas desde o arranque) --------------------------------------------
+
+const MAX_SERIES := 2000             // tetos de cardinalidade: um atributo com ids não esgota a memória
+
+type series {
+    name: string
+    unit: string
+    attrs: string
+    histogram: bool
+    count: int
+    sum: f64
+    buckets: int[]
+}
+
+// Limites recomendados pelo OpenTelemetry para durações em segundos.
+bounds : f64[] = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0]
+
+func (s: *Service) series_of(name: string, unit: string, attrs: string, histogram: bool) : *series {
+    key := name + "|" + attrs
+    if (s.otel.series.has(key)) { return s.otel.series[key] }
+    if (len(s.otel.series) >= MAX_SERIES) { return null }
+    m := new(series)
+    m.name = name
+    m.unit = unit
+    m.attrs = attrs
+    m.histogram = histogram
+    if (histogram) { for (i := 0; i <= len(bounds); i++) { m.buckets.push(0) } }
+    s.otel.series[key] = m
+    return m
+}
+
+func (s: *Service) record(name: string, unit: string, attrs: string, ns: int) {
+    if (not s.otel.metricExport) { return }
+    m := s.series_of(name, unit, attrs, true)
+    if (m == null) { return }
+    v := ns#f64 / 1000000000.0
+    i := 0
+    while (i < len(bounds) and v > bounds[i]) { i++ }
+    m.buckets[i] = m.buckets[i] + 1
+    m.count++
+    m.sum += v
+}
+
+// Contador de negócio: s.Count("orders.created", 1, json.Null()). Os atributos
+// devem ter poucos valores possíveis (nunca ids).
+func (s: *Service) Count(name: string, n: int, attrs: json.Value) {
+    if (not s.otel.metricExport) { return }
+    a := ""
+    for (k, x in attrs.Fields) {
+        if (a != "") { a += "," }
+        a += attr(k, x)
+    }
+    m := s.series_of(name, "1", a, false)
+    if (m != null) { m.count += n }
+}
+
+func (s: *Service) metrics_json() : string {
+    out := ""
+    now := s.now()
+    for (_, m in s.otel.series) {
+        if (out != "") { out += "," }
+        point := $"{\"startTimeUnixNano\":\"%1\",\"timeUnixNano\":\"%now\",\"attributes\":[%m.attrs]", s.otel.started
+        out += "{\"name\":" + json.Stringify(json.Str(m.name)) + ",\"unit\":\"" + m.unit + "\","
+        if (m.histogram) {
+            b := ""
+            for (i, n in m.buckets) {
+                if (i > 0) { b += "," }
+                b += $"\"%n\""
+            }
+            e := ""
+            for (i, x in bounds) {
+                if (i > 0) { e += "," }
+                e += json.Stringify(json.Num(x))
+            }
+            out += "\"histogram\":{\"aggregationTemporality\":2,\"dataPoints\":[" + point + $",\"count\":\"%m.count\",\"sum\":" +
+                   json.Stringify(json.Num(m.sum)) + ",\"bucketCounts\":[" + b + "],\"explicitBounds\":[" + e + "]}]}}"
+        } else {
+            out += "\"sum\":{\"aggregationTemporality\":2,\"isMonotonic\":true,\"dataPoints\":[" + point + $",\"asInt\":\"%m.count\"}]}}"
+        }
+    }
+    return out
+}

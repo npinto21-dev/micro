@@ -1,0 +1,35 @@
+package micro@0.3
+
+use p21.os
+use p21.str
+
+// ---- configuração: variáveis de ambiente (12-factor) ------------------------------
+
+func Env(name: string, default: string) : string {
+    v := os.Getenv(name)
+    if (v == "") { return default }
+    return v
+}
+
+func EnvInt(name: string, default: int) : int {
+    v := os.Getenv(name)
+    if (v == "") { return default }
+    n, err := str.ToInt(v)
+    if (err != null or n < 0) { error($"%name must be a positive number (got \"%v\")", "config") }
+    return n
+}
+
+func EnvBool(name: string, default: bool) : bool {
+    v := str.Lower(os.Getenv(name))
+    if (v == "") { return default }
+    if (v == "true" or v == "1" or v == "on") { return true }
+    if (v == "false" or v == "0" or v == "off") { return false }
+    error($"%name must be true or false (got \"%v\")", "config")
+}
+
+// Obrigatória: sem ela o serviço não arranca.
+func EnvRequired(name: string) : string {
+    v := os.Getenv(name)
+    if (v == "") { error($"%name is not set", "config") }
+    return v
+}

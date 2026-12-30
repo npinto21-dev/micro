@@ -1,0 +1,136 @@
+package micro@0.3
+
+use p21.server
+use p21.json
+use p21.async
+use p21.str
+use p21.time
+
+// ---- o caminho de cada pedido ----------------------------------------------------------
+//
+// observe (todos): trace, métricas, log e cabeçalhos de segurança
+//   serve (cada rota): carga máxima → rate limit → autenticação e autorização → handler com prazo
+
+type outcome {
+    kind: string
+    message: string
+}
+
+type bucket {
+    tokens: f64
+    at: int
+}
+
+func (s: *Service) observe(c: *server.Ctx, next: func()) {
+    if (c.Path == "/livez" or c.Path == "/readyz") {     // as sondas não são tráfego
+        next()
+        return
+    }
+    s.start_export()
+    sp := s.begin_server(c)
+    s.inflight++
+    next()
+    s.inflight--
+    if (c.Status == 404 and not c.Values.has("route")) { problem(c, 404, "") }
+    c.SetHeader("x-content-type-options", "nosniff")
+    if (not c.Headers.has("cache-control")) { c.SetHeader("cache-control", "no-store") }
+    if (not c.Headers.has("content-security-policy")) { c.SetHeader("content-security-policy", "default-src 'none'; frame-ancestors 'none'") }
+    if (c.Secure()) { c.SetHeader("strict-transport-security", "max-age=31536000") }
+    s.end_server(c, &sp)
+}
+
+func (s: *Service) serve(r: *Route, c: *server.Ctx, h: func(*Request)) {
+    c.Values["route"] = r.Path
+    q := new(Request)
+    q.HTTP = c
+    q.Ctx = Ctx{ s: s, TraceId: c.Values["trace"], span: c.Values["span"], sampled: c.Values["sampled"] != "", state: c.Header("tracestate") }
+    _, err := s.admit(r, q)
+    if (err != null) { s.fail(c, err.kind, err.message) } else {
+        o := s.guard(func() {
+            _, e := h(q)
+            if (e != null) { error(e) }
+        })
+        if (o.kind != "") {
+            if (o.kind == "timeout" or o.kind == "panic") { c.Headers = {} }
+            s.fail(c, o.kind, o.message)
+        }
+    }
+    *q = Request{}
+    free(q)
+}
+
+func (s: *Service) admit(r: *Route, q: *Request) {
+    if (s.inflight > s.maxInflight) { error("too many requests in progress", "unavailable") }
+    if (s.rate > 0 and not s.take(client_ip(q.HTTP, s.trustProxy))) { error("rate limit exceeded", "toomany") }
+    _, err := s.authorize(r, q)
+    if (err != null) { error(err) }
+}
+
+// Corre f numa tarefa, para a poder cancelar no fim do prazo. Um pânico acaba
+// este pedido (ou mensagem) e não o serviço. kind "" se correu bem.
+func (s: *Service) guard(f: func()) : outcome {
+    out := new(outcome)
+    t := spawn(func() {
+        p := async.Protect(func() {
+            _, err := f()
+            if (err != null) { *out = outcome{ kind: err.kind, message: err.message } }
+        })
+        if (p != "") { *out = outcome{ kind: "panic", message: p } }
+    })
+    _, late := await(t, s.timeoutMs)
+    if (late != null) {
+        t.Cancel()
+        await(t) else { }                 // só responde depois de f parar
+        *out = outcome{ kind: "timeout", message: $"the handler took more than %1 ms", s.timeoutMs }
+    }
+    r := *out
+    *out = outcome{}
+    free(out)
+    return r
+}
+
+func (s: *Service) fail(c: *server.Ctx, kind: string, msg: string) {
+    status := status_of(kind)
+    c.Values["error.type"] = kind
+    if (status >= 500) {
+        c.Values["error.message"] = msg
+        f := json.Object()
+        f.Set("error.type", json.Str(kind))
+        s.log("ERROR", msg, c.Values["trace"], c.Values["span"], f)
+    }
+    problem(c, status, msg)
+}
+
+// ---- rate limit: token bucket por cliente, com rajadas até 2 segundos --------------------
+
+func (s: *Service) take(who: string) : bool {
+    now := time.NowMs()
+    limit := (s.rate * 2)#f64
+    b := bucket{ tokens: limit, at: now }
+    if (s.buckets.has(who)) {
+        b = s.buckets[who]
+        b.tokens += (now - b.at)#f64 * s.rate#f64 / 1000.0
+        if (b.tokens > limit) { b.tokens = limit }
+        b.at = now
+    } else if (len(s.buckets) >= 10000) {
+        for (k in keys(s.buckets)) { if (now - s.buckets[k].at > 2000) { s.buckets.delete(k) } }
+        if (len(s.buckets) >= 10000) { return false }
+    }
+    ok := b.tokens >= 1.0
+    if (ok) { b.tokens -= 1.0 }
+    s.buckets[who] = b
+    return ok
+}
+
+// O IP do cliente. Atrás de um proxy (TRUST_PROXY=true) é o último do
+// X-Forwarded-For, o único que o próprio proxy escreveu.
+func client_ip(c: *server.Ctx, trustProxy: bool) : string {
+    if (trustProxy) {
+        list := str.Split(c.Header("x-forwarded-for"), ",")
+        ip := str.Trim(list[len(list) - 1])
+        if (ip != "") { return ip }
+    }
+    p := str.Split(c.Peer, ":")
+    if (len(p) != 2) { return c.Peer }     // IPv6
+    return p[0]
+}

@@ -1,0 +1,137 @@
+package micro@0.3
+
+// micro — framework de microserviços: escreve-se só a lógica de negócio.
+//
+//   s := micro.New("orders")
+//   s.Get("/orders/:id", func(r: *micro.Request) {
+//       v, err := r.Ctx.Call("customers", "GET", "/customers/1", json.Null())
+//       if (err != null) { error(err) }          // o kind do erro dá o estado HTTP
+//       r.JSON(200, v)
+//   })
+//   s.Run()
+//
+// Uma rota exige sempre um token válido, salvo se disser .Anonymous(). Cada
+// uma traz também: autorização por scope e papel, prazo, limites, erros em
+// problem+json (RFC 9457), traces, métricas e logs em OpenTelemetry (OTLP).
+// Tudo se configura por variáveis de ambiente: README.md.
+//
+//   service.p21  serviço e ciclo de vida            auth.p21      JWT/OIDC
+//   access.p21   rotas e quem as pode chamar        context.p21   Ctx e Request
+//   events.p21   mensagens e trabalhos periódicos
+//   request.p21  o caminho de cada pedido           jwks.p21      chaves públicas
+//   errors.p21   erros                              trace.p21     spans (W3C traceparent)
+//   client.p21   chamadas a outros serviços         logs.p21      logs
+//   database.p21 medir o acesso a dados             metrics.p21   métricas
+//   config.p21   ambiente                           otlp.p21      envio para o collector
+
+use p21.web
+use p21.server
+use p21.http
+use p21.json
+use p21.io
+use p21.env
+use p21.async
+use p21.time
+
+type Service {
+    Name: string
+    App: web.App                     // o p21.web por baixo, para o que a framework não cobre
+    checks: (func() : bool)[]        // /readyz
+    auth: auth
+    credentials: credentials         // credentials.p21
+    access: access                   // regra de todo o serviço (access.p21)
+    routes: (*Route)[]
+    otel: otel
+    client: http.Client
+    targets: map[string]*target      // estado do circuit breaker por serviço
+    buckets: map[string]bucket       // rate limit por cliente
+    inflight: int
+    stopping: bool
+    broker: Broker                   // events.p21
+    hasBroker: bool
+    listeners: listener[]
+    jobs: job[]
+    running: task[void][]
+    timeoutMs: int
+    maxInflight: int
+    rate: int                        // pedidos por segundo por cliente (0 = sem limite)
+    trustProxy: bool
+}
+
+// Lê a configuração (e o .env, se existir). Uma configuração inválida ou
+// insegura impede o arranque, em vez de falhar no primeiro pedido.
+func New(name: string) : *Service {
+    if (io.Exists(".env")) { env.Load(".env") }
+    s := new(Service)
+    s.Name = Env("OTEL_SERVICE_NAME", name)
+    s.App = web.New()
+    s.App.Srv.MaxBody = EnvInt("MAX_BODY", 1048576)
+    s.App.Srv.Workers = EnvInt("WORKERS", 1)
+    s.App.Srv.IdleTimeoutMs = EnvInt("IDLE_TIMEOUT_MS", 60000)
+    s.timeoutMs = EnvInt("REQUEST_TIMEOUT_MS", 15000)
+    s.maxInflight = EnvInt("MAX_INFLIGHT", 1000)
+    s.rate = EnvInt("RATE_LIMIT", 0)
+    s.trustProxy = EnvBool("TRUST_PROXY", false)
+    s.otel = new_otel(s.Name)
+    s.auth = new_auth()
+    s.credentials = new_credentials()
+    s.client = new_client()
+    s.App.Srv.Log = func(msg: string) { s.log("ERROR", msg, "", "", json.Null()) }
+    s.App.Use(func(c: *server.Ctx, next: func()) { s.observe(c, next) })
+    s.App.Get("/livez", func(c: *server.Ctx) { c.Text(200, "ok\n") })
+    s.App.Get("/readyz", func(c: *server.Ctx) { s.readyz(c) })
+    return s
+}
+
+// ---- saúde e ciclo de vida -----------------------------------------------------------
+
+// Junta uma verificação ao /readyz (o Kubernetes só envia tráfego com 200).
+func (s: *Service) Ready(check: func() : bool) { s.checks.push(check) }
+
+func (s: *Service) readyz(c: *server.Ctx) {
+    ok := not s.stopping
+    for (check in s.checks) {
+        if (not ok) { break }
+        r, err := check()
+        ok = err == null and r
+    }
+    if (ok) { c.Text(200, "ok\n") } else { c.Text(503, "not ready\n") }
+}
+
+// Escuta e corre até SIGTERM/SIGINT. Depois do sinal: /readyz passa a 503,
+// atende mais DRAIN_MS (o balanceador deixa de enviar), acaba os pedidos em
+// curso e envia a telemetria que falta.
+func (s: *Service) Run() {
+    _, aerr := s.check_access()
+    if (aerr != null) { error(aerr) }
+    host := Env("HOST", "0.0.0.0")
+    port := EnvInt("PORT", 8080)
+    drain := EnvInt("DRAIN_MS", 5000)
+    cert := Env("TLS_CERT", "")
+    if (cert != "") {
+        _, err := s.App.ListenTLS(host, port, cert, EnvRequired("TLS_KEY"))
+        if (err != null) { error(err) }
+        ca := Env("TLS_CLIENT_CA", "")
+        if (ca != "") { s.App.Srv.RequireClientCert(ca) }
+    } else {
+        _, err := s.App.Listen(host, port)
+        if (err != null) { error(err) }
+    }
+    s.App.Srv.BeforeStop = func() {
+        s.stopping = true
+        async.Sleep(drain)
+        s.stop_background()
+        s.flush()                      // com WORKERS > 1 o processo acaba no fim do Run
+    }
+    // com vários processos cada um começa a enviar no primeiro pedido, já depois do fork
+    if (s.App.Srv.Workers <= 1) { s.start_export() }
+    _, berr := s.start_background()
+    if (berr != null) { error(berr) }
+    s.Info($"listening on %host:%port", json.Null())
+    s.log_access()
+    if (s.auth.off) { s.Warn("authentication is off (AUTH=off)", json.Null()) }
+    s.App.Run()
+    s.Info("stopped", json.Null())
+    s.stop_export()
+    s.client.CloseIdle()
+}

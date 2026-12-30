@@ -1,0 +1,58 @@
+package micro@0.3
+
+use p21.server
+use p21.json
+
+// ---- erros: o kind decide o estado HTTP ----------------------------------------------
+//
+//   error("no such order", "notfound")      → 404 application/problem+json
+//
+// Nos 5xx a mensagem fica nos logs e no trace; o cliente só recebe o título e
+// o traceId.
+
+func status_of(kind: string) : int {
+    switch (kind) {
+    case "badrequest", "json" { return 400 }
+    case "unauthorized" { return 401 }
+    case "forbidden" { return 403 }
+    case "notfound" { return 404 }
+    case "conflict" { return 409 }
+    case "invalid" { return 422 }
+    case "toomany" { return 429 }
+    case "unavailable" { return 503 }
+    case "timeout" { return 504 }
+    }
+    return 500
+}
+
+func title_of(status: int) : string {
+    switch (status) {
+    case 400 { return "Bad Request" }
+    case 401 { return "Unauthorized" }
+    case 403 { return "Forbidden" }
+    case 404 { return "Not Found" }
+    case 409 { return "Conflict" }
+    case 422 { return "Unprocessable Content" }
+    case 429 { return "Too Many Requests" }
+    case 503 { return "Service Unavailable" }
+    case 504 { return "Gateway Timeout" }
+    }
+    return "Internal Server Error"
+}
+
+// Responde com problem+json (RFC 9457).
+func problem(c: *server.Ctx, status: int, detail: string) {
+    v := json.Object()
+    v.Set("type", json.Str("about:blank"))
+    v.Set("title", json.Str(title_of(status)))
+    v.Set("status", json.Int(status))
+    if (status < 500 and detail != "") { v.Set("detail", json.Str(detail)) }
+    if (c.Values.has("invalid")) {
+        fields, err := json.Parse(c.Values["invalid"])
+        if (err == null) { v.Set("errors", fields) }
+    }
+    v.Set("traceId", json.Str(c.Values["trace"]))
+    if (status == 401) { c.SetHeader("www-authenticate", "Bearer") }
+    if (status == 429 or status == 503) { c.SetHeader("retry-after", "1") }
+    c.Send(status, "application/problem+json", json.Stringify(v)#u8[])
+}

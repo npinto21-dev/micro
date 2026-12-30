@@ -1,0 +1,206 @@
+package micro@0.3
+
+use p21.json
+use p21.str
+use p21.time
+use p21.async
+use p21.crypto
+use p21.encoding
+
+// ---- mensagens: publicar e receber, por qualquer fila ----------------------------------------------
+//
+// A framework não conhece nenhuma fila: s.Broker(x) aceita o que tiver estes
+// métodos (o pacote nats tem-nos). As mensagens são CloudEvents e levam o
+// trace de quem as criou.
+//
+//   s.Broker(bus)
+//   s.On("payments.received", 8, p.received)     // até 8 ao mesmo tempo
+//
+// A entrega é "pelo menos uma vez": uma mensagem pode repetir-se, e quem
+// recebe guarda o m.Id na mesma transação do que altera. Um erro "invalid",
+// "badrequest" ou "notfound" não melhora com a repetição: a mensagem vai logo
+// para dlq.<assunto>. Os outros erros repetem, até MAX_DELIVER vezes.
+
+interface Broker {
+    Publish(subject: string, id: string, headers: map[string]string, data: u8[])
+    // h devolve 0 (tratada), 1 (entregar de novo) ou 2 (não repetir)
+    Subscribe(subject: string, durable: string, ackWaitMs: int, maxDeliver: int, workers: int,
+              h: func(string, map[string]string, u8[], int) : int)
+    Close()
+}
+
+type Message {
+    Ctx: Ctx
+    Subject: string
+    Id: string
+    Data: json.Value
+    Attempt: int                 // 1 na primeira entrega
+}
+
+// Uma mensagem por enviar. Pode guardar-se numa tabela, na mesma transação dos
+// dados (outbox), com toObject/fromObject, e enviar-se depois com s.Publish.
+type Event {
+    Id: string @serialize("id")
+    Subject: string @serialize("subject")
+    Headers: map[string]string @serialize("headers")
+    Data: string @serialize("data")
+}
+
+type listener {
+    subject: string
+    workers: int
+    h: func(*Message)
+}
+
+type job {
+    name: string
+    ms: int
+    f: func(Ctx)
+}
+
+// A fila em baixo não conta para o /readyz: tirava todas as réplicas do ar ao
+// mesmo tempo, e os pedidos continuam a poder ser atendidos (outbox).
+func (s: *Service) Broker(b: Broker) {
+    s.broker = b
+    s.hasBroker = true
+}
+
+func (s: *Service) On(subject: string, workers: int, h: func(*Message)) {
+    s.listeners.push(listener{ subject: subject, workers: workers, h: h })
+}
+
+func (ctx: Ctx) Event(subject: string, data: json.Value) : Event {
+    e := Event{ Id: encoding.Hex(crypto.RandomBytes(16)), Subject: subject, Data: json.Stringify(data) }
+    sp := span{ trace: ctx.TraceId, id: ctx.span, sampled: ctx.sampled }
+    e.Headers = {"ce-specversion": "1.0", "ce-id": e.Id, "ce-type": subject, "ce-source": "/" + ctx.s.Name,
+                 "ce-time": time.ISO(time.NowMs()), "content-type": "application/json", "traceparent": traceparent(&sp)}
+    return e
+}
+
+// Envia; só volta sem erro com a fila a confirmar. Repetir com o mesmo Event é
+// seguro. Para não perder nada se o processo morrer: outbox (README).
+func (s: *Service) Publish(e: Event) {
+    if (not s.hasBroker) { error("no broker: call s.Broker first", "config") }
+    ctx := s.context_of(e.Headers["traceparent"])
+    sp := ctx.begin("send " + e.Subject, KIND_PRODUCER)
+    sp.attrs = attr("messaging.operation.name", json.Str("send")) + "," + attr("messaging.destination.name", json.Str(e.Subject))
+    h := e.Headers
+    h["traceparent"] = traceparent(&sp)
+    _, err := s.broker.Publish(e.Subject, e.Id, h, e.Data#u8[])
+    if (err != null) {
+        sp.err = err.message
+        sp.attrs += "," + attr("error.type", json.Str(err.kind))
+    }
+    s.record("messaging.client.operation.duration", "s", sp.attrs, s.now() - sp.start)
+    sp.attrs += "," + attr("messaging.message.id", json.Str(e.Id))
+    s.end(&sp)
+    if (err != null) { error(err.message, "unavailable") }
+}
+
+func (ctx: Ctx) Publish(e: Event) {
+    _, err := ctx.s.Publish(e)
+    if (err != null) { error(err) }
+}
+
+// Um contexto fora de um pedido ou mensagem (arranque, testes).
+func (s: *Service) Ctx() : Ctx { return s.context_of("") }
+
+// Contexto que continua um traceparent, ou um trace novo.
+func (s: *Service) context_of(parent: string) : Ctx {
+    up := parse_traceparent(parent)
+    if (len(up) == 3) { return Ctx{ s: s, own: true, TraceId: up[0], span: up[1], sampled: s.sample(up[0], true, up[2] != "") } }
+    id := encoding.Hex(crypto.RandomBytes(16))
+    return Ctx{ s: s, own: true, TraceId: id, sampled: s.sample(id, false, false) }
+}
+
+func (s: *Service) deliver(l: listener, subject: string, headers: map[string]string, data: u8[], attempt: int) : int {
+    ctx := s.context_of(headers["traceparent"])
+    sp := ctx.begin("process " + l.subject, KIND_CONSUMER)
+    m := new(Message)
+    *m = Message{ Ctx: ctx.within(&sp), Subject: subject, Id: headers["ce-id"], Attempt: attempt }
+    if (m.Id == "") { m.Id = headers["nats-msg-id"] }
+    kind := ""
+    why := ""
+    v, jerr := json.Parse(data#string)
+    if (jerr != null) {
+        kind = "invalid"
+        why = "the message is not JSON"
+    } else {
+        m.Data = v
+        h := l.h
+        o := s.guard(func() {
+            _, e := h(m)
+            if (e != null) { error(e) }
+        })
+        kind = o.kind
+        why = o.message
+    }
+    a := attr("messaging.operation.name", json.Str("process")) + "," + attr("messaging.destination.name", json.Str(l.subject)) + "," +
+         attr("messaging.consumer.group.name", json.Str(s.Name))
+    r := 0
+    if (kind != "") {
+        r = 1
+        if (kind == "invalid" or kind == "badrequest" or kind == "json" or kind == "notfound") { r = 2 }
+        a += "," + attr("error.type", json.Str(kind))
+        sp.err = why
+        f := json.Object()
+        f.Set("messaging.destination.name", json.Str(subject))
+        f.Set("messaging.message.id", json.Str(m.Id))
+        f.Set("error.type", json.Str(kind))
+        f.Set("attempt", json.Int(attempt))
+        m.Ctx.Error(why, f)
+    }
+    s.record("messaging.process.duration", "s", a, s.now() - sp.start)
+    sp.attrs = a + "," + attr("messaging.message.id", json.Str(m.Id))
+    s.end(&sp)
+    *m = Message{}
+    free(m)
+    return r
+}
+
+// ---- trabalhos periódicos -----------------------------------------------------------------------------
+
+// Corre f de `ms` em `ms` até o serviço parar; nunca duas ao mesmo tempo neste
+// processo. Com várias réplicas corre em todas: f tem de o aceitar.
+func (s: *Service) Every(ms: int, name: string, f: func(Ctx)) { s.jobs.push(job{ name: name, ms: ms, f: f }) }
+
+func (s: *Service) start_background() {
+    if (len(s.listeners) == 0 and len(s.jobs) == 0) { return }
+    if (s.App.Srv.Workers > 1) { error("messages and periodic jobs need WORKERS=1 (use more replicas instead)", "config") }
+    if (len(s.listeners) > 0 and not s.hasBroker) { error("s.On needs s.Broker", "config") }
+    for (x in s.listeners) {
+        l := x
+        // o prazo da fila é maior do que o nosso: não a repete enquanto a tratamos
+        _, err := s.broker.Subscribe(l.subject, s.Name, s.timeoutMs + 15000, EnvInt("MAX_DELIVER", 5), l.workers,
+            func(subject: string, h: map[string]string, data: u8[], attempt: int) : int { return s.deliver(l, subject, h, data, attempt) })
+        if (err != null) { error(err) }
+    }
+    for (x in s.jobs) {
+        j := x
+        s.running.push(spawn(func() { s.run_job(j) }))
+    }
+}
+
+func (s: *Service) run_job(j: job) {
+    failed := ""
+    while (not s.stopping) {
+        _, err := async.Sleep(j.ms)
+        if (err != null) { return }
+        ctx := s.context_of("")
+        ctx.sampled = false                       // um trace por volta seria só ruído
+        f := j.f
+        o := s.guard(func() {
+            _, e := f(ctx)
+            if (e != null) { error(e) }
+        })
+        if (o.kind != "" and o.message != failed) { s.Error($"job %j.name: %o.message", json.Null()) }
+        failed = o.message
+    }
+}
+
+// Deixa de receber e espera pelo que está em curso.
+func (s: *Service) stop_background() {
+    for (t in s.running) { await(t) else { } }
+    s.running = []
+    if (s.hasBroker) { s.broker.Close() }
+}

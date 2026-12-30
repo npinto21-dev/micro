@@ -1,0 +1,143 @@
+package micro@0.3
+
+use p21.server
+use p21.json
+use p21.str
+use p21.time
+use p21.crypto
+use p21.encoding
+
+// ---- spans e propagação (W3C Trace Context) -----------------------------------------------
+
+const KIND_INTERNAL := 1
+const KIND_SERVER := 2
+const KIND_CLIENT := 3
+const KIND_PRODUCER := 4
+const KIND_CONSUMER := 5
+
+type span {
+    trace: string
+    id: string
+    parent: string
+    name: string
+    kind: int
+    start: int                 // ns desde 1970
+    attrs: string              // atributos OTLP já em JSON, separados por vírgulas
+    err: string                // != "": o span falhou
+    sampled: bool
+}
+
+func lower_hex(t: string, n: int) : bool {
+    b := t#u8[]
+    if (len(b) != n) { return false }
+    zero := true
+    for (x in b) {
+        if (not ((x >= 48 and x <= 57) or (x >= 97 and x <= 102))) { return false }
+        if (x != 48) { zero = false }
+    }
+    return not zero                                   // só zeros é inválido
+}
+
+// "00-<trace>-<span>-<flags>" → [trace, span, "1" se amostrado]; [] se for inválido.
+func parse_traceparent(h: string) : string[] {
+    p := str.Split(h, "-")
+    if (len(p) < 4 or len(p[0]) != 2 or p[0] == "ff" or len(p[3]) != 2) { return [] }
+    if (p[0] == "00" and len(p) != 4) { return [] }
+    if (not lower_hex(p[1], 32) or not lower_hex(p[2], 16)) { return [] }
+    f, err := encoding.FromHex(p[3])
+    if (err != null) { return [] }
+    if (f[0]#int % 2 == 1) { return [p[1], p[2], "1"] }
+    return [p[1], p[2], ""]
+}
+
+func (s: *Service) now() : int { return s.otel.epoch + time.MonoNs() }
+
+func (s: *Service) begin_server(c: *server.Ctx) : span {
+    sp := span{ kind: KIND_SERVER, start: s.now() }
+    up := parse_traceparent(c.Header("traceparent"))
+    if (len(up) == 3) {
+        sp.trace = up[0]
+        sp.parent = up[1]
+        sp.sampled = s.sample(sp.trace, true, up[2] != "")
+    } else {
+        sp.trace = encoding.Hex(crypto.RandomBytes(16))
+        sp.sampled = s.sample(sp.trace, false, false)
+    }
+    sp.id = encoding.Hex(crypto.RandomBytes(8))
+    c.Values["trace"] = sp.trace
+    c.Values["span"] = sp.id
+    if (sp.sampled) { c.Values["sampled"] = "1" }
+    return sp
+}
+
+func known_method(m: string) : string {
+    switch (m) {
+    case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE" { return m }
+    }
+    return "_OTHER"
+}
+
+func (s: *Service) end_server(c: *server.Ctx, sp: *span) {
+    m := known_method(c.Method)
+    route := c.Values["route"]
+    scheme := "http"
+    if (c.Secure()) { scheme = "https" }
+    a := attr("http.request.method", json.Str(m)) + "," + attr("url.scheme", json.Str(scheme)) + "," +
+         attr("http.response.status_code", json.Int(c.Status))
+    if (route != "") { a += "," + attr("http.route", json.Str(route)) }
+    if (c.Status >= 500) {
+        t := c.Values["error.type"]
+        if (t == "") { t = $"%1", c.Status }
+        a += "," + attr("error.type", json.Str(t))
+    }
+    dur := s.now() - sp.start
+    s.record("http.server.request.duration", "s", a, dur)
+    if (sp.sampled) {
+        sp.name = m
+        if (route != "") { sp.name = m + " " + route }
+        if (c.Status >= 500) {
+            sp.err = c.Values["error.message"]
+            if (sp.err == "") { sp.err = $"HTTP %1", c.Status }
+        }
+        sp.attrs = a + "," + attr("url.path", json.Str(c.Path)) + "," + attr("client.address", json.Str(client_ip(c, s.trustProxy)))
+        s.export_span(sp, dur)
+    }
+    if (s.otel.accessLog) {
+        f := json.Object()
+        f.Set("http.request.method", json.Str(c.Method))
+        f.Set("url.path", json.Str(c.Path))
+        f.Set("http.response.status_code", json.Int(c.Status))
+        f.Set("duration_ms", json.Num((dur / 10000)#f64 / 100.0))
+        s.log("INFO", "request", c.Values["trace"], c.Values["span"], f)
+    }
+}
+
+// Span filho do atual.
+func (ctx: Ctx) begin(name: string, kind: int) : span {
+    return span{ trace: ctx.TraceId, parent: ctx.span, id: encoding.Hex(crypto.RandomBytes(8)),
+                 name: name, kind: kind, start: ctx.s.now(), sampled: ctx.sampled }
+}
+
+func (s: *Service) end(sp: *span) { if (sp.sampled) { s.export_span(sp, s.now() - sp.start) } }
+
+func traceparent(sp: *span) : string {
+    if (sp.sampled) { return "00-" + sp.trace + "-" + sp.id + "-01" }
+    return "00-" + sp.trace + "-" + sp.id + "-00"
+}
+
+// O contexto para o que se passa dentro de um span.
+func (ctx: Ctx) within(sp: *span) : Ctx {
+    in := ctx
+    in.span = sp.id
+    return in
+}
+
+// Mede uma parte do trabalho. O que usar o ctx recebido fica por baixo.
+//   ctx.Span("price", func(ctx: micro.Ctx) { ... })
+func (ctx: Ctx) Span(name: string, f: func(Ctx)) {
+    sp := ctx.begin(name, KIND_INTERNAL)
+    _, err := f(ctx.within(&sp))
+    if (err != null) { sp.err = err.message }
+    ctx.s.end(&sp)
+    if (err != null) { error(err) }
+}

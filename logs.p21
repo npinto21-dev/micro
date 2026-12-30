@@ -1,0 +1,58 @@
+package micro@0.3
+
+use p21.json
+use p21.time
+
+// ---- logs: JSON no stdout e OTLP, ligados ao trace -------------------------------------------
+//
+//   ctx.Info("order created", fields)      // fields: json.Null() se não houver
+//   s.Info("connected", json.Null())       // fora de um pedido
+
+func (ctx: Ctx) Debug(msg: string, fields: json.Value) { ctx.s.log("DEBUG", msg, ctx.TraceId, ctx.span, fields) }
+func (ctx: Ctx) Info(msg: string, fields: json.Value) { ctx.s.log("INFO", msg, ctx.TraceId, ctx.span, fields) }
+func (ctx: Ctx) Warn(msg: string, fields: json.Value) { ctx.s.log("WARN", msg, ctx.TraceId, ctx.span, fields) }
+func (ctx: Ctx) Error(msg: string, fields: json.Value) { ctx.s.log("ERROR", msg, ctx.TraceId, ctx.span, fields) }
+
+func (s: *Service) Info(msg: string, fields: json.Value) { s.log("INFO", msg, "", "", fields) }
+func (s: *Service) Warn(msg: string, fields: json.Value) { s.log("WARN", msg, "", "", fields) }
+func (s: *Service) Error(msg: string, fields: json.Value) { s.log("ERROR", msg, "", "", fields) }
+
+func severity(level: string) : int {                  // números do modelo de dados do OpenTelemetry
+    switch (level) {
+    case "DEBUG" { return 5 }
+    case "INFO" { return 9 }
+    case "WARN" { return 13 }
+    }
+    return 17
+}
+
+func (s: *Service) log(level: string, msg: string, trace: string, id: string, fields: json.Value) {
+    sev := severity(level)
+    if (sev < s.otel.logLevel) { return }
+    if (s.otel.logConsole) {
+        v := json.Object()
+        v.Set("time", json.Str(time.ISO(time.NowMs())))
+        v.Set("level", json.Str(level))
+        v.Set("service", json.Str(s.Name))
+        v.Set("msg", json.Str(msg))
+        if (trace != "") {
+            v.Set("trace_id", json.Str(trace))
+            v.Set("span_id", json.Str(id))
+        }
+        for (k, x in fields.Fields) { v.Set(k, x) }
+        @"%1", json.Stringify(v)
+    }
+    if (not s.otel.logExport) { return }
+    if (len(s.otel.logs) >= MAX_QUEUE) {
+        s.otel.dropped++
+        return
+    }
+    a := ""
+    for (k, x in fields.Fields) {
+        if (a != "") { a += "," }
+        a += attr(k, x)
+    }
+    ns := s.now()
+    s.otel.logs.push($"{\"timeUnixNano\":\"%ns\",\"observedTimeUnixNano\":\"%ns\",\"severityNumber\":%sev,\"severityText\":\"%level\",\"body\":{\"stringValue\":" +
+        json.Stringify(json.Str(msg)) + "},\"attributes\":[" + a + "],\"traceId\":\"" + trace + "\",\"spanId\":\"" + id + "\"}")
+}

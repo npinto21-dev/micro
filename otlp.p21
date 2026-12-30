@@ -1,0 +1,204 @@
+package micro@0.3
+
+use p21.http
+use p21.json
+use p21.str
+use p21.time
+use p21.async
+use p21.crypto
+use p21.encoding
+
+// ---- OpenTelemetry: configuração (variáveis OTEL_* standard) e envio por OTLP/HTTP ----------------
+//
+// Os sinais juntam-se em memória e seguem em lotes para o collector, numa
+// tarefa à parte: um collector lento ou em baixo nunca atrasa um pedido. Se
+// não responder, os dados esperam (até MAX_QUEUE) e depois perdem-se os novos.
+
+const MAX_QUEUE := 4096
+const MAX_BATCH := 512
+
+type otel {
+    endpoint: string
+    headers: map[string]string
+    resource: string                 // atributos do serviço, em JSON
+    epoch: int                       // ns de 1970 no zero do relógio monótono
+    started: int
+    traceExport: bool
+    metricExport: bool
+    logExport: bool
+    logConsole: bool
+    accessLog: bool
+    logLevel: int
+    sampler: string
+    ratio: f64
+    spans: string[]
+    logs: string[]
+    series: map[string]*series
+    dropped: int
+    down: bool                       // o collector não respondeu à última tentativa
+    client: http.Client
+    running: bool
+    loop: task[void]
+    metricMs: int
+    metricAt: int
+    sending: bool
+}
+
+func exporter_on(name: string, wanted: string, default: string) : bool {
+    for (p in str.Split(Env(name, default), ",")) { if (str.Trim(p) == wanted) { return true } }
+    return false
+}
+
+// Um atributo OTLP: {"key": ..., "value": {"stringValue": ...}}.
+func attr(key: string, v: json.Value) : string {
+    k := "{\"key\":" + json.Stringify(json.Str(key)) + ",\"value\":{"
+    if (v.Kind == json.STRING) { return k + "\"stringValue\":" + json.Stringify(v) + "}}" }
+    if (v.Kind == json.BOOL) { return k + "\"boolValue\":" + json.Stringify(v) + "}}" }
+    if (v.Kind == json.NUMBER) {
+        n := json.Stringify(v)
+        if (str.Contains(n, ".") or str.Contains(n, "e")) { return k + "\"doubleValue\":" + n + "}}" }
+        return k + "\"intValue\":\"" + n + "\"}}"
+    }
+    return k + "\"stringValue\":" + json.Stringify(json.Str(json.Stringify(v))) + "}}"
+}
+
+func new_otel(name: string) : otel {
+    off := EnvBool("OTEL_SDK_DISABLED", false)
+    o := otel{ endpoint: Env("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318"), epoch: time.NowMs() * 1000000 - time.MonoNs(),
+               accessLog: EnvBool("ACCESS_LOG", true), sampler: Env("OTEL_TRACES_SAMPLER", "parentbased_always_on"), ratio: 1.0,
+               metricMs: EnvInt("OTEL_METRIC_EXPORT_INTERVAL", 60000), client: http.NewClient() }
+    if (str.EndsWith(o.endpoint, "/")) { o.endpoint = str.Sub(o.endpoint, 0, len(o.endpoint) - 1) }
+    o.traceExport = not off and exporter_on("OTEL_TRACES_EXPORTER", "otlp", "otlp")
+    o.metricExport = not off and exporter_on("OTEL_METRICS_EXPORTER", "otlp", "otlp")
+    o.logExport = not off and exporter_on("OTEL_LOGS_EXPORTER", "otlp", "otlp,console")
+    o.logConsole = exporter_on("OTEL_LOGS_EXPORTER", "console", "otlp,console")
+    switch (str.Upper(Env("LOG_LEVEL", "INFO"))) {
+    case "DEBUG" { o.logLevel = 5 }
+    case "INFO" { o.logLevel = 9 }
+    case "WARN" { o.logLevel = 13 }
+    case "ERROR" { o.logLevel = 17 }
+    else { error("LOG_LEVEL must be DEBUG, INFO, WARN or ERROR", "config") }
+    }
+    if (str.Contains(o.sampler, "ratio")) {
+        r, err := str.ToFloat(Env("OTEL_TRACES_SAMPLER_ARG", "1.0"))
+        if (err != null or r < 0.0 or r > 1.0) { error("OTEL_TRACES_SAMPLER_ARG must be between 0 and 1", "config") }
+        o.ratio = r
+    }
+    for (kv in str.Split(Env("OTEL_EXPORTER_OTLP_HEADERS", ""), ",")) {
+        eq := str.Index(kv, "=")
+        if (eq > 0) { o.headers[str.Lower(str.Trim(str.Sub(kv, 0, eq)))] = str.Trim(str.Sub(kv, eq + 1, len(kv))) }
+    }
+    o.headers["content-type"] = "application/json"
+    o.client.TimeoutMs = EnvInt("OTEL_EXPORTER_OTLP_TIMEOUT", 10000)
+    o.client.MaxRedirects = 0
+    a := attr("service.name", json.Str(name)) + "," + attr("telemetry.sdk.language", json.Str("pinto21")) + "," +
+         attr("telemetry.sdk.name", json.Str("p21-micro")) + "," + attr("telemetry.sdk.version", json.Str("0.3"))
+    if (Env("SERVICE_VERSION", "") != "") { a += "," + attr("service.version", json.Str(Env("SERVICE_VERSION", ""))) }
+    for (kv in str.Split(Env("OTEL_RESOURCE_ATTRIBUTES", ""), ",")) {
+        eq := str.Index(kv, "=")
+        if (eq > 0 and str.Trim(str.Sub(kv, 0, eq)) != "service.name") { a += "," + attr(str.Trim(str.Sub(kv, 0, eq)), json.Str(str.Trim(str.Sub(kv, eq + 1, len(kv))))) }
+    }
+    o.resource = a
+    return o
+}
+
+// Decide se um trace é guardado (OTEL_TRACES_SAMPLER).
+func (s: *Service) sample(trace: string, hasParent: bool, parentSampled: bool) : bool {
+    if (not s.otel.traceExport) { return false }
+    if (hasParent and str.StartsWith(s.otel.sampler, "parentbased")) { return parentSampled }
+    if (str.EndsWith(s.otel.sampler, "always_off")) { return false }
+    if (s.otel.ratio >= 1.0) { return true }
+    v := 0
+    raw := encoding.FromHex(str.Sub(trace, 18, 14))          // os 56 bits aleatórios do fim
+    for (b in raw) { v = v * 256 + b#int }
+    return v#f64 / 72057594037927936.0 < s.otel.ratio
+}
+
+func (s: *Service) export_span(sp: *span, dur: int) {
+    if (len(s.otel.spans) >= MAX_QUEUE) {
+        s.otel.dropped++
+        return
+    }
+    status := "{}"
+    if (sp.err != "") { status = "{\"code\":2,\"message\":" + json.Stringify(json.Str(sp.err)) + "}" }
+    s.otel.spans.push($"{\"traceId\":\"%sp.trace\",\"spanId\":\"%sp.id\",\"parentSpanId\":\"%sp.parent\",\"kind\":%sp.kind,\"startTimeUnixNano\":\"%sp.start\",\"endTimeUnixNano\":\"%1\",\"name\":", sp.start + dur)
+    last := len(s.otel.spans) - 1
+    s.otel.spans[last] = s.otel.spans[last] + json.Stringify(json.Str(sp.name)) + ",\"attributes\":[" + sp.attrs + "],\"status\":" + status + "}"
+}
+
+// ---- envio -----------------------------------------------------------------------------------
+
+func (s: *Service) start_export() {
+    if (s.otel.running) { return }
+    s.otel.running = true
+    s.otel.started = s.now()
+    s.otel.metricAt = time.NowMs()
+    s.otel.resource += "," + attr("service.instance.id", json.Str(encoding.Hex(crypto.RandomBytes(16))))
+    s.otel.loop = spawn(func() {
+        while (true) {
+            _, err := async.Sleep(1000)
+            if (err != null) { return }
+            s.send_all(time.NowMs() - s.otel.metricAt >= s.otel.metricMs)
+        }
+    })
+}
+
+func (s: *Service) stop_export() {
+    if (not s.otel.running) { return }
+    s.otel.loop.Cancel()
+    await(s.otel.loop) else { }
+    s.flush()
+    s.otel.client.CloseIdle()
+}
+
+// Envia já tudo o que está em espera.
+func (s: *Service) flush() { if (s.otel.running) { s.send_all(true) } }
+
+func join_first(list: string[], n: int) : string {
+    part : string[] = []
+    for (i := 0; i < n and i < len(list); i++) { part.push(list[i]) }
+    return str.Join(part, ",")
+}
+
+func drop_first(list: string[], n: int) : string[] {
+    out : string[] = []
+    for (i := n; i < len(list); i++) { out.push(list[i]) }
+    return out
+}
+
+func (s: *Service) send_all(metrics: bool) {
+    if (s.otel.sending) { return }
+    s.otel.sending = true
+    scope := "\"scope\":{\"name\":\"p21-micro\",\"version\":\"0.3\"},"
+    res := "\"resource\":{\"attributes\":[" + s.otel.resource + "]},"
+    ok := true
+    while (ok and len(s.otel.spans) > 0) {
+        n := len(s.otel.spans)
+        if (n > MAX_BATCH) { n = MAX_BATCH }
+        ok = s.post("/v1/traces", "{\"resourceSpans\":[{" + res + "\"scopeSpans\":[{" + scope + "\"spans\":[" + join_first(s.otel.spans, n) + "]}]}]}")
+        if (ok) { s.otel.spans = drop_first(s.otel.spans, n) }
+    }
+    while (ok and len(s.otel.logs) > 0) {
+        n := len(s.otel.logs)
+        if (n > MAX_BATCH) { n = MAX_BATCH }
+        ok = s.post("/v1/logs", "{\"resourceLogs\":[{" + res + "\"scopeLogs\":[{" + scope + "\"logRecords\":[" + join_first(s.otel.logs, n) + "]}]}]}")
+        if (ok) { s.otel.logs = drop_first(s.otel.logs, n) }
+    }
+    if (ok and metrics and s.otel.metricExport and len(s.otel.series) > 0) {
+        s.otel.metricAt = time.NowMs()
+        s.post("/v1/metrics", "{\"resourceMetrics\":[{" + res + "\"scopeMetrics\":[{" + scope + "\"metrics\":[" + s.metrics_json() + "]}]}]}")
+    }
+    s.otel.sending = false
+}
+
+// false: tentar de novo mais tarde (não respondeu, 429, 502, 503 ou 504). As
+// outras recusas não melhoram com a repetição: o lote é largado.
+func (s: *Service) post(path: string, body: string) : bool {
+    r, err := s.otel.client.Do("POST", s.otel.endpoint + path, s.otel.headers, body#u8[])
+    why := ""
+    if (err != null) { why = err.message } else if (r.Status >= 300) { why = $"HTTP %1 %2", r.Status, r.Body#string }
+    if (why != "" and not s.otel.down) { @!"p21-micro: OTLP collector %1%2: %3", s.otel.endpoint, path, why }
+    if (why == "" and s.otel.down) { @!"p21-micro: OTLP collector is back (%1 items dropped)", s.otel.dropped }
+    s.otel.down = why != ""
+    return err == null and not (r.Status == 429 or r.Status == 502 or r.Status == 503 or r.Status == 504)
+}

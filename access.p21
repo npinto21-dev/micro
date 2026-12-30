@@ -1,0 +1,155 @@
+package micro@0.3
+
+use p21.server
+use p21.json
+use p21.str
+
+// ---- rotas e quem as pode chamar --------------------------------------------------------------
+//
+//   s.Scope("orders")                                   // todas as rotas do serviço
+//   s.Get("/orders/:id", o.find)                        // a regra do serviço (sem regra: token válido)
+//   s.Post("/orders", o.create).Scope("orders:write")   // e mais este scope
+//   s.Delete("/orders/:id", o.remove).Role("admin")     // e um destes papéis
+//   s.Get("/catalog", o.catalog).Anonymous()            // sem token
+//
+// Com vários fornecedores (AUTH_ISSUERS), .Issuer("staff") só aceita os desse;
+// sem Issuer serve qualquer um dos configurados. Um papel vale o que vale quem
+// o deu: com vários fornecedores, .Role e .Scope sensíveis pedem também .Issuer.
+//
+// Vários Scope: são precisos todos. Vários Role: basta um. A verificação é
+// feita antes do handler; 401 sem token válido, 403 sem permissão. O que
+// depende dos dados (a encomenda é minha?) é do business, com ctx.Subject.
+
+type access {
+    anonymous: bool
+    scopes: string[]
+    roles: string[]
+    issuers: string[]
+}
+
+type Route {
+    Method: string
+    Path: string
+    access: access
+}
+
+func (s: *Service) Get(path: string, h: func(*Request)) : *Route { return s.Handle("GET", path, h) }
+func (s: *Service) Post(path: string, h: func(*Request)) : *Route { return s.Handle("POST", path, h) }
+func (s: *Service) Put(path: string, h: func(*Request)) : *Route { return s.Handle("PUT", path, h) }
+func (s: *Service) Patch(path: string, h: func(*Request)) : *Route { return s.Handle("PATCH", path, h) }
+func (s: *Service) Delete(path: string, h: func(*Request)) : *Route { return s.Handle("DELETE", path, h) }
+
+func (s: *Service) Handle(method: string, path: string, h: func(*Request)) : *Route {
+    r := new(Route)
+    r.Method = method
+    r.Path = path
+    s.routes.push(r)
+    s.App.Srv.Handle(method, path, func(c: *server.Ctx) { s.serve(r, c, h) })
+    return r
+}
+
+func (r: *Route) Anonymous() : *Route {
+    r.access.anonymous = true
+    return r
+}
+func (r: *Route) Scope(name: string) : *Route {
+    r.access.scopes.push(name)
+    return r
+}
+func (r: *Route) Role(name: string) : *Route {
+    r.access.roles.push(name)
+    return r
+}
+
+func (r: *Route) Issuer(name: string) : *Route {
+    r.access.issuers.push(name)
+    return r
+}
+
+// Regra de todas as rotas do serviço (menos as que digam .Anonymous()).
+func (s: *Service) Scope(name: string) { s.access.scopes.push(name) }
+func (s: *Service) Role(name: string) { s.access.roles.push(name) }
+func (s: *Service) Issuer(name: string) { s.access.issuers.push(name) }
+
+// Todo o serviço é público, menos as rotas que peçam um scope ou um papel.
+func (s: *Service) Anonymous() { s.access.anonymous = true }
+
+func (a: access) open() : bool { return len(a.scopes) == 0 and len(a.roles) == 0 and len(a.issuers) == 0 }
+
+func (s: *Service) is_anonymous(r: *Route) : bool {
+    return r.access.anonymous or (s.access.anonymous and r.access.open())
+}
+
+// Regras que se contradizem, ou autenticação por configurar, impedem o arranque.
+func (s: *Service) check_access() {
+    if (s.access.anonymous and not s.access.open()) { error("the service is Anonymous() and also asks for a scope, role or issuer", "config") }
+    needed := false
+    for (r in s.routes) {
+        if (r.access.anonymous and not r.access.open()) { error($"%r.Method %r.Path is Anonymous() and also asks for a scope, role or issuer", "config") }
+        if (not s.is_anonymous(r)) { needed = true }
+        for (x in r.access.issuers) { if (not s.auth.off and not s.auth.named(x)) { error($"%r.Method %r.Path: issuer \"%x\" is not in AUTH_ISSUERS", "config") } }
+    }
+    for (x in s.access.issuers) { if (not s.auth.off and not s.auth.named(x)) { error($"issuer \"%x\" is not in AUTH_ISSUERS", "config") } }
+    if (s.credentials.id != "" and not s.auth.off and not s.auth.named(s.credentials.issuer)) { error($"AUTH_CLIENT_ISSUER \"%s.credentials.issuer\" is not in AUTH_ISSUERS", "config") }
+    if (needed and not s.auth.off and len(s.auth.issuers) == 0) {
+        error("set AUTH_ISSUER and AUTH_AUDIENCE (or AUTH_ISSUERS), or AUTH=off to run without authentication", "config")
+    }
+}
+
+// Quem pode chamar o quê, nos logs do arranque: vê-se sem ler o código.
+func (s: *Service) log_access() {
+    for (r in s.routes) {
+        who := "authenticated"
+        if (s.is_anonymous(r)) { who = "anonymous" } else {
+            for (x in s.access.scopes) { who += " scope:" + x }
+            for (x in r.access.scopes) { who += " scope:" + x }
+            for (x in s.access.roles) { who += " role:" + x }
+            for (x in s.access.issuers) { who += " issuer:" + x }
+            if (len(r.access.issuers) > 0) { who += " issuer:" + str.Join(r.access.issuers, "|") }
+            if (len(r.access.roles) > 0) { who += " role:" + str.Join(r.access.roles, "|") }
+        }
+        f := json.Object()
+        f.Set("http.request.method", json.Str(r.Method))
+        f.Set("http.route", json.Str(r.Path))
+        f.Set("access", json.Str(who))
+        s.Info("route", f)
+    }
+}
+
+// ---- autorização ----------------------------------------------------------------------------------
+
+func contains(list: string[], name: string) : bool {
+    for (x in list) { if (x == name) { return true } }
+    return false
+}
+
+func add(list: *(string[]), v: json.Value) {
+    for (x in str.Split(v.Str(), " ")) { if (x != "") { (*list).push(x) } }
+    for (x in v.Items) { (*list).push(x.Str()) }
+}
+
+// Todos os scopes de a e, se pedir papéis, pelo menos um deles. Lê os claims
+// dos fornecedores comuns: scope/scp, roles (Entra ID) e realm_access.roles (Keycloak).
+func (a: access) allow(issuer: string, claims: json.Value) {
+    if (len(a.issuers) > 0 and not contains(a.issuers, issuer)) { error("tokens of this issuer are not accepted here", "forbidden") }
+    scopes : string[] = []
+    add(&scopes, claims.Get("scope"))
+    add(&scopes, claims.Get("scp"))
+    for (x in a.scopes) { if (not contains(scopes, x)) { error($"the token lacks the scope %x", "forbidden") } }
+    if (len(a.roles) == 0) { return }
+    roles : string[] = []
+    add(&roles, claims.Get("roles"))
+    add(&roles, claims.Get("realm_access").Get("roles"))
+    for (x in a.roles) { if (contains(roles, x)) { return } }
+    error("the token lacks the role " + str.Join(a.roles, " or "), "forbidden")
+}
+
+func (s: *Service) authorize(r: *Route, q: *Request) {
+    if (s.auth.off or s.is_anonymous(r)) { return }
+    _, err := s.authenticate(q)
+    if (err != null) { error(err) }
+    _, serr := s.access.allow(q.Ctx.Issuer, q.Ctx.Claims)
+    if (serr != null) { error(serr) }
+    _, rerr := r.access.allow(q.Ctx.Issuer, q.Ctx.Claims)
+    if (rerr != null) { error(rerr) }
+}
