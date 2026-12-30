@@ -1,0 +1,20 @@
+use p21.json
+use p21.http
+use p21.async
+use p21.str
+use p21l.micro
+
+type Order {
+    Id: int @serialize("id")
+    Product: string @require @max(80) @serialize("product")
+}
+
+func find(r: *micro.Request) { r.NoContent() }
+func create(r: *micro.Request) { r.NoContent() }
+func remove(r: *micro.Request) { r.NoContent() }
+func received(m: *micro.Message) { }
+func connected() : bool { return true }
+
+func example(s: *micro.Service, ctx: micro.Ctx, r: *micro.Request, id: int) {
+{{code}}
+}

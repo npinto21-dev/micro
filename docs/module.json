@@ -1,0 +1,1239 @@
+{
+  "schema": 1,
+  "module": {
+    "name": "micro",
+    "version": "0.4",
+    "imports": [
+      "p21.server",
+      "p21.net",
+      "p21.tls",
+      "p21.http",
+      "p21.json",
+      "p21.str",
+      "p21.jwt",
+      "p21.crypto",
+      "p21.encoding",
+      "p21.time",
+      "p21.async",
+      "p21.os",
+      "p21.meta",
+      "p21.web",
+      "p21.io",
+      "p21.env"
+    ],
+    "interface": "79fb60864635b5f2"
+  },
+  "topics": [
+    {
+      "id": "index",
+      "title": "Getting started",
+      "order": 1,
+      "sections": [
+        {
+          "title": "",
+          "body": "`micro` is a microservice framework for Pinto21. You write the handlers. Each\nroute already comes with authentication, a deadline, load limits, standard\nerror responses, traces, metrics and logs.\n\nAdd the import, then run `p21c mod tidy .` to download the package and pin its\nversion in `p21.lock`. `OWNER` is the GitHub account that hosts it.\n\n```p21\nuse p21.json\nuse p21@OWNER/micro@v0\n\nfunc main() {\n    s := micro.New(\"hello\")\n    s.Get(\"/hello/:name\", func(r: *micro.Request) {\n        r.JSON(200, json.Str(\"hello \" + r.Param(\"name\")))\n    }).Anonymous()\n    s.Run()\n}\n```\n\n```sh\np21c mod tidy .\nOTEL_SDK_DISABLED=true p21c run main.p21\ncurl localhost:8080/hello/ana\n```\n\n`OTEL_SDK_DISABLED=true` is for a machine without an OpenTelemetry Collector.\nWithout `.Anonymous()` the route needs a valid token: see\n[Access control](access.md).",
+          "symbols": []
+        },
+        {
+          "title": "New",
+          "body": "Creates a service. It loads `.env` when the file exists and reads every\n[setting](settings.md). An invalid setting stops the program here, with an\nerror of kind `config`, instead of failing on the first request.\n\n- `name` — the service name in traces, metrics, logs and message groups. `OTEL_SERVICE_NAME` replaces it.\n\n```p21\norders := micro.New(\"orders\")\norders.Get(\"/orders/:id\", find)\norders.Run()\n```",
+          "symbols": [
+            "New"
+          ]
+        },
+        {
+          "title": "Service",
+          "body": "The running service. Register routes, message handlers and jobs on it, then\ncall `Run`.\n\n- `Name` — the service name.\n- `App` — the `p21.web` application underneath, for what the framework does not cover, such as static files or an extra middleware. Routes added directly to `App` have no authentication, deadline or load limit.",
+          "symbols": [
+            "Service"
+          ]
+        },
+        {
+          "title": "Service.Run",
+          "body": "Listens and serves until SIGTERM or SIGINT, then stops without dropping\nrequests. See [Running in production](operations.md) for the sequence. It fails\nwith an error of kind `config` when the access rules contradict each other, or\nwhen a route needs a token and no issuer is configured.",
+          "symbols": [
+            "Service.Run"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "routes",
+      "title": "Routes and requests",
+      "order": 2,
+      "sections": [
+        {
+          "title": "",
+          "body": "A route joins a method, a path and a handler. The handler receives a\n`*micro.Request` and answers with one of its response methods, or raises an\nerror that the framework turns into a response.\n\nA path segment starting with `:` is a parameter. A final `*` matches the rest\nof the path, read with `r.Param(\"*\")`.",
+          "symbols": []
+        },
+        {
+          "title": "Service.Get, Service.Post, Service.Put, Service.Patch, Service.Delete",
+          "body": "Register a route for one HTTP method. They return the `Route`, to add access\nrules to it.\n\n- `path` — the path, such as `/orders/:id`.\n- `h` — the handler. It runs in its own task and is cancelled after `REQUEST_TIMEOUT_MS`.\n\n```p21\ns.Get(\"/orders/:id\", find)\ns.Post(\"/orders\", create).Scope(\"orders:write\")\ns.Delete(\"/orders/:id\", remove).Role(\"admin\")\n```",
+          "symbols": [
+            "Service.Get",
+            "Service.Post",
+            "Service.Put",
+            "Service.Patch",
+            "Service.Delete"
+          ]
+        },
+        {
+          "title": "Service.Handle",
+          "body": "The same for any method.\n\n- `method` — the method, in capitals.\n- `path` — the path.\n- `h` — the handler.\n\n```p21\ns.Handle(\"OPTIONS\", \"/orders\", func(r: *micro.Request) {\n    r.HTTP.SetHeader(\"allow\", \"GET, POST, OPTIONS\")\n    r.NoContent()\n}).Anonymous()\n```",
+          "symbols": [
+            "Service.Handle"
+          ]
+        },
+        {
+          "title": "Request",
+          "body": "One HTTP request. It is only valid while the handler runs: pass `r.Ctx`, not\nthe request, to the rest of the program.\n\n- `Ctx` — who is asking and in which trace. See [Context and calls](calls.md).\n- `HTTP` — the `p21.server` context, for cookies, response headers and streaming.",
+          "symbols": [
+            "Request"
+          ]
+        },
+        {
+          "title": "Request.Param",
+          "body": "Returns a path parameter, or `\"\"` when the path has no such parameter.\n\n- `name` — the name without the `:`.\n\n```p21\nid, err := str.ToInt(r.Param(\"id\"))\nif (err != null) { error(\"the id must be a number\", \"badrequest\") }\n@id\n```",
+          "symbols": [
+            "Request.Param"
+          ]
+        },
+        {
+          "title": "Request.Query",
+          "body": "Returns a query string parameter, or `\"\"` when it is missing.\n\n- `name` — the parameter name.\n\n```p21\nif (r.Query(\"status\") == \"\") { error(\"status is required\", \"badrequest\") }\n```",
+          "symbols": [
+            "Request.Query"
+          ]
+        },
+        {
+          "title": "Request.Header",
+          "body": "Returns a request header, or `\"\"` when it is missing.\n\n- `name` — the header name, in any case.",
+          "symbols": [
+            "Request.Header"
+          ]
+        },
+        {
+          "title": "Request.Body",
+          "body": "Reads the JSON body and validates it with the annotations of a type. On failure\nit raises an error of kind `invalid`, answered as 422 with one message per\nfield. Turn the returned value into the type with `fromObject`.\n\n- `d` — the type description, `metaof(Type)`.\n\n| Annotation | Rule |\n|---|---|\n| `@require` | present and not empty |\n| `@email` | an email address |\n| `@min(n)`, `@max(n)`, `@range(a, b)` | the value of a number, or the length of a string or array |\n| `@oneof(\"a\", \"b\")` | one of the listed values |\n\nAn empty optional field only fails `@require`. The rules cover the fields of the\ntype itself, not those of nested types.\n\n```p21\nuse p21.json\nuse p21@OWNER/micro@v0\n\ntype NewOrder {\n    Product: string @require @max(80) @serialize(\"product\")\n    Quantity: int @require @range(1, 100) @serialize(\"quantity\")\n}\n\nfunc create(r: *micro.Request) {\n    body, err := r.Body(metaof(NewOrder))\n    if (err != null) { error(err) }\n    order := fromObject(NewOrder, body)\n    r.JSON(201, order.toObject())\n}\n\nfunc main() {\n    s := micro.New(\"orders\")\n    s.Post(\"/orders\", create).Scope(\"orders:write\")\n    s.Run()\n}\n```",
+          "symbols": [
+            "Request.Body"
+          ]
+        },
+        {
+          "title": "Request.JSON",
+          "body": "Answers with JSON. Build the value from a type meant for the response, so that a\nnew internal field never leaks to callers.\n\n- `status` — the HTTP status.\n- `v` — the value, usually `x.toObject()`.\n\n```p21\norder := Order{ Id: 1, Product: \"pen\" }\nr.JSON(200, order.toObject())\n```",
+          "symbols": [
+            "Request.JSON"
+          ]
+        },
+        {
+          "title": "Request.Text",
+          "body": "Answers with plain text.\n\n- `status` — the HTTP status.\n- `text` — the body.",
+          "symbols": [
+            "Request.Text"
+          ]
+        },
+        {
+          "title": "Request.NoContent",
+          "body": "Answers 204 with no body.",
+          "symbols": [
+            "Request.NoContent"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "access",
+      "title": "Access control",
+      "order": 3,
+      "sections": [
+        {
+          "title": "",
+          "body": "Every route needs a valid token unless it says otherwise. Rules are declared\nwhere the route is registered, for one route or for the whole service, and are\nchecked before the handler runs.\n\n| Rule | Meaning |\n|---|---|\n| none | any valid token |\n| `.Anonymous()` | no token |\n| `.Scope(\"a\")`, repeated | the token has all the scopes |\n| `.Role(\"a\")`, repeated | the token has at least one of the roles |\n| `.Issuer(\"a\")`, repeated | the token comes from one of the named issuers |\n\nA missing or invalid token gets 401; a valid token without permission gets 403.\nService rules and route rules both apply. The start-up log lists each route\nwith its final rule.\n\nTokens are JWTs from OpenID Connect issuers such as Keycloak, Entra ID or Auth0.\nScopes are read from `scope` and `scp`, roles from `roles` and\n`realm_access.roles`. Signing keys are discovered, cached and refreshed.\n\n**One issuer**\n\n```sh\nAUTH_ISSUER=https://login.example.com/realms/shop\nAUTH_AUDIENCE=orders\n```\n\n**Several issuers**, for example staff and partners. Each one has its own keys\nand audiences, and a token from any other issuer is refused.\n\n```sh\nAUTH_ISSUERS=staff,partners\nAUTH_STAFF_ISSUER=https://login.example.com/realms/staff\nAUTH_STAFF_AUDIENCE=orders\nAUTH_PARTNERS_ISSUER=https://partners.example.com\nAUTH_PARTNERS_AUDIENCE=orders\n```\n\nA role is only as trustworthy as whoever granted it. With several issuers, add\n`.Issuer` to every route protected by a sensitive role or scope.\n\n**Development without tokens**: `AUTH=off`. Every route is open and the service\nlogs a warning.\n\nRules that depend on data, such as \"only the owner sees this order\", belong in\nthe business code. Compare both `ctx.Issuer` and `ctx.Subject`, because a\nsubject is only unique within its issuer.",
+          "symbols": []
+        },
+        {
+          "title": "Route",
+          "body": "A registered route, returned by `Get`, `Post` and the others. The rules return\nthe route again, so they can be chained.\n\n- `Method` — the HTTP method.\n- `Path` — the path as registered.",
+          "symbols": [
+            "Route"
+          ]
+        },
+        {
+          "title": "Route.Anonymous",
+          "body": "Opens the route to callers without a token, even when the service has rules.\nCombining it with another rule on the same route stops the service at start-up.\n\n```p21\ns.Get(\"/catalog\", find).Anonymous()\n```",
+          "symbols": [
+            "Route.Anonymous"
+          ]
+        },
+        {
+          "title": "Route.Scope",
+          "body": "Requires a scope. Repeat it to require several.\n\n- `name` — the scope.",
+          "symbols": [
+            "Route.Scope"
+          ]
+        },
+        {
+          "title": "Route.Role",
+          "body": "Requires a role. Repeat it to accept any one of several.\n\n- `name` — the role.",
+          "symbols": [
+            "Route.Role"
+          ]
+        },
+        {
+          "title": "Route.Issuer",
+          "body": "Accepts only tokens from one configured issuer. Repeat it to accept several.\n\n- `name` — the name used in `AUTH_ISSUERS`, or `default` with a single issuer.\n\n```p21\ns.Delete(\"/orders/:id\", remove).Role(\"admin\").Issuer(\"staff\")\n```",
+          "symbols": [
+            "Route.Issuer"
+          ]
+        },
+        {
+          "title": "Service.Scope, Service.Role, Service.Issuer",
+          "body": "The same rules, for every route that is not anonymous.\n\n- `name` — the scope, role or issuer.\n\n```p21\ns.Scope(\"orders\")\ns.Get(\"/orders/:id\", find)\ns.Post(\"/orders\", create).Scope(\"orders:write\")\n```\n\nHere the first route needs `orders`; the second needs `orders` and\n`orders:write`.",
+          "symbols": [
+            "Service.Scope",
+            "Service.Role",
+            "Service.Issuer"
+          ]
+        },
+        {
+          "title": "Service.Anonymous",
+          "body": "Opens the whole service, except the routes that have a rule of their own.",
+          "symbols": [
+            "Service.Anonymous"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "errors",
+      "title": "Errors",
+      "order": 4,
+      "sections": [
+        {
+          "title": "",
+          "body": "Handlers report failures with `error(message, kind)`. The kind decides the HTTP\nstatus, and the answer is `application/problem+json` (RFC 9457).\n\n| Kind | Status |\n|---|---|\n| `badrequest`, `json` | 400 |\n| `unauthorized` | 401 |\n| `forbidden` | 403 |\n| `notfound` | 404 |\n| `conflict` | 409 |\n| `invalid` | 422 |\n| `toomany` | 429 |\n| `unavailable` | 503 |\n| `timeout` | 504 |\n| any other, or a panic | 500 |\n\n```p21\nif (id == 0) { error(\"no such order\", \"notfound\") }\n```\n\n```json\n{\"type\":\"about:blank\",\"title\":\"Not Found\",\"status\":404,\"detail\":\"no such order\",\"traceId\":\"4bf92f35...\"}\n```\n\nFor a 5xx the message stays in the logs and in the trace. The caller only gets\nthe title and the `traceId`, which finds the request in both.\n\nA panic ends that request with a 500 and the service keeps running.\n\nIn Pinto21 the direct caller must handle an error, or it becomes a panic. Pass it\non to keep its kind:\n\n```p21\nv, err := ctx.Call(\"customers\", \"GET\", \"/customers/1\", json.Null())\nif (err != null) { error(err) }\nr.JSON(200, v)\n```",
+          "symbols": []
+        }
+      ]
+    },
+    {
+      "id": "calls",
+      "title": "Context and calls",
+      "order": 5,
+      "sections": [
+        {
+          "title": "",
+          "body": "`micro.Ctx` says who is asking and in which trace. It is the same for a request,\na message or a job, so make it the first parameter of the business code.\n\nCalls to other services carry the trace and the caller's token, have a deadline,\nare retried when that is safe, and stop for a while when the target keeps\nfailing.\n\nThe address of the service `customers` is `CUSTOMERS_URL`, or\n`http://customers:8080` when that is not set. A `-` in the name becomes `_`.\n\n| Behaviour | Rule |\n|---|---|\n| Deadline | `CALL_TIMEOUT_MS` for each wait on the connection |\n| Retries | up to 3 attempts for GET, HEAD, PUT, DELETE, or any call with an `idempotency-key` header; after a connection failure or 429, 502, 503, 504 |\n| Circuit breaker | 5 failures in a row stop the calls to that service for 5 seconds, then one attempt decides |\n| Token | the caller's own; in messages and jobs, the service's |\n| Redirects | not followed |\n\n**Calls without a user.** A message or a job has no user token. Set\n`AUTH_CLIENT_ID` and `AUTH_CLIENT_SECRET` and the service gets a token of its own\nwith OAuth 2.0 client credentials. HTTP requests never use it, not even anonymous\nones, so a caller cannot borrow the permissions of the service.",
+          "symbols": []
+        },
+        {
+          "title": "Ctx",
+          "body": "A value: copy it freely and use it from several tasks.\n\n- `Subject` — the `sub` of the token, or `\"\"` without a user.\n- `Issuer` — the name of the issuer that authenticated the user.\n- `Claims` — all the claims of the token.\n- `TraceId` — the trace identifier.\n\n```p21\nowner := ctx.Issuer + \"/\" + ctx.Subject\nemail := ctx.Claims.Get(\"email\").Str()\n@\"%owner %email\"\n```",
+          "symbols": [
+            "Ctx"
+          ]
+        },
+        {
+          "title": "Ctx.Call",
+          "body": "Calls another service and returns the JSON of a 2xx answer, or JSON null when the\nanswer is empty. Any other answer is an error: 400 and 422 give `invalid`, 401\n`unauthorized`, 403 `forbidden`, 404 `notfound`, 409 `conflict`, 429 `toomany`,\nand the rest `unavailable`.\n\n- `service` — the service name.\n- `method` — the HTTP method.\n- `path` — the path, starting with `/`.\n- `body` — the JSON body, or `json.Null()`.\n\n```p21\nv, err := ctx.Call(\"customers\", \"GET\", $\"/customers/%id\", json.Null())\nif (err != null) {\n    if (err.kind == \"notfound\") { error(\"the customer does not exist\", \"invalid\") }\n    error(err)\n}\n@v.Get(\"name\").Str()\n```",
+          "symbols": [
+            "Ctx.Call"
+          ]
+        },
+        {
+          "title": "Ctx.Send",
+          "body": "Like `Call`, but returns the response as it came and accepts headers. It only\nraises an error when there is no response. Use it to read a status or a header,\nor to make a POST safe to retry.\n\n- `service` — the service name.\n- `method` — the HTTP method.\n- `path` — the path, starting with `/`.\n- `body` — the JSON body, or `json.Null()`.\n- `headers` — extra headers. An `authorization` here replaces the caller's token.\n\n```p21\nbody := json.Object()\nbody.Set(\"amount\", json.Int(10))\nres, err := ctx.Send(\"payments\", \"POST\", \"/charges\", body, {\"idempotency-key\": $\"order-%id\"})\nif (err != null) { error(err) }\nif (res.Status == 402) { error(\"the payment was refused\", \"conflict\") }\n```",
+          "symbols": [
+            "Ctx.Send"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "messages",
+      "title": "Messages",
+      "order": 6,
+      "sections": [
+        {
+          "title": "",
+          "body": "A service publishes and receives messages through a broker. The framework knows\nno broker in particular: it accepts any value with the `Broker` methods, and the\n`nats` package has them.\n\nMessages are CloudEvents with a JSON body, and carry the trace of whoever created\nthem.\n\n```p21\nuse p21.json\nuse p21@OWNER/micro@v0\nuse p21@OWNER/nats@v0\n\nfunc paid(m: *micro.Message) {\n    m.Ctx.Info(\"payment received\", m.Data)\n}\n\nfunc main() {\n    s := micro.New(\"orders\")\n    bus := nats.Connect(micro.EnvRequired(\"NATS_URL\"))\n    bus.Stream(\"ORDERS\", [\"orders.>\"])\n    bus.Stream(\"PAYMENTS\", [\"payments.>\"])\n    s.Broker(bus)\n    s.On(\"payments.received\", 8, paid)\n    s.Run()\n}\n```\n\n**Delivery is at least once.** The same message can arrive twice. Save `m.Id` in\nthe same transaction as the change, and skip a message already saved.\n\n**Failures.** When the handler raises `invalid`, `badrequest`, `json` or\n`notfound`, repeating will not help and the message goes to `dlq.<subject>`. Other\nerrors, panics and timeouts are delivered again, up to `MAX_DELIVER` times, and\nthen go there too. Nothing reads the `dlq` for you.\n\n**Never losing a message.** Publishing after a commit loses the message if the\nprocess dies in between. Save the event in a table, in the transaction that\nchanges the data, and let a job publish it (transactional outbox):\n\n1. In the transaction: insert the row, and insert `ctx.Event(...)` as JSON.\n2. In a job with [`Service.Every`](jobs.md): read the pending events, `Publish` each one, delete it.\n\nPublishing the same event again is safe while the broker still remembers its\nidentifier (2 minutes for streams created by the `nats` package).\n\nMessages need `WORKERS=1`. Add replicas for more capacity.",
+          "symbols": []
+        },
+        {
+          "title": "Service.Broker",
+          "body": "Sets the broker, which is closed when the service stops. A broker that is down\ndoes not affect `/readyz`: requests can still be served.\n\n- `b` — a connected broker.",
+          "symbols": [
+            "Service.Broker"
+          ]
+        },
+        {
+          "title": "Service.On",
+          "body": "Receives the messages of a subject. The replicas of a service share them.\n\n- `subject` — the subject, such as `payments.received`.\n- `workers` — how many messages to handle at the same time.\n- `h` — the handler. It has the same deadline as a request, `REQUEST_TIMEOUT_MS`.\n\n```p21\ns.On(\"payments.received\", 8, received)\n```",
+          "symbols": [
+            "Service.On"
+          ]
+        },
+        {
+          "title": "Message",
+          "body": "A received message.\n\n- `Ctx` — the context, in the trace of the publisher and without a user.\n- `Subject` — the subject it arrived on.\n- `Id` — the identifier given by the publisher, the same in every delivery.\n- `Data` — the JSON body.\n- `Attempt` — 1 on the first delivery.",
+          "symbols": [
+            "Message"
+          ]
+        },
+        {
+          "title": "Event",
+          "body": "A message ready to publish. Convert it with `toObject` and `fromObject` to keep it\nin a table.\n\n- `Id` — a random identifier, used to discard repetitions.\n- `Subject` — the destination.\n- `Headers` — the CloudEvents attributes and the trace.\n- `Data` — the JSON body, as text.",
+          "symbols": [
+            "Event"
+          ]
+        },
+        {
+          "title": "Ctx.Event",
+          "body": "Creates an event in the current trace, without sending it.\n\n- `subject` — the destination.\n- `data` — the JSON body.\n\n```p21\norder := Order{ Id: id, Product: \"pen\" }\ne := ctx.Event(\"orders.created\", order.toObject())\n_, err := ctx.Publish(e)\nif (err != null) { error(err) }\n```",
+          "symbols": [
+            "Ctx.Event"
+          ]
+        },
+        {
+          "title": "Service.Publish, Ctx.Publish",
+          "body": "Send an event. They return without an error only after the broker confirms it, and\nraise `unavailable` when it does not.\n\n- `e` — the event.",
+          "symbols": [
+            "Service.Publish",
+            "Ctx.Publish"
+          ]
+        },
+        {
+          "title": "Broker",
+          "body": "What the framework needs from a broker. Implement it to use one other than NATS.\n\n- `Publish` — receives the subject, identifier, headers and body. It must return only after the broker has stored the message, and discard a repeated identifier.\n- `Subscribe` — receives the subject, the group name, the acknowledgement deadline in milliseconds, the maximum number of deliveries, the number of workers and a handler. The handler returns 0 when the message was handled, 1 to deliver it again and 2 to give up on it.\n- `Close` — stops receiving, waits for the messages in progress and disconnects.",
+          "symbols": [
+            "Broker"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "jobs",
+      "title": "Periodic jobs",
+      "order": 7,
+      "sections": [
+        {
+          "title": "",
+          "body": "A job runs inside the service at a fixed interval, until the service stops.",
+          "symbols": []
+        },
+        {
+          "title": "Service.Every",
+          "body": "Registers a job. It waits the interval, runs, and waits again, so it never\noverlaps with itself in one process. A failure is logged, once per distinct\nmessage, and the job continues.\n\n- `ms` — the interval in milliseconds.\n- `name` — the name shown in the logs.\n- `f` — the job. It has the same deadline as a request.\n\nEvery replica runs the job. Make it safe to run in several at once, for example\nwith `FOR UPDATE SKIP LOCKED` in PostgreSQL. Jobs need `WORKERS=1` and are not\ntraced.\n\n```p21\ns.Every(60000, \"cleanup\", func(ctx: micro.Ctx) {\n    ctx.Info(\"cleaning up\", json.Null())\n})\n```",
+          "symbols": [
+            "Service.Every"
+          ]
+        },
+        {
+          "title": "Service.Ctx",
+          "body": "Returns a context outside any request, message or job, with a new trace. Use it at\nstart-up and in tests.\n\n```p21\nv, err := s.Ctx().Call(\"customers\", \"GET\", \"/customers/1\", json.Null())\nif (err != null) { error(err) }\n@json.Stringify(v)\n```",
+          "symbols": [
+            "Service.Ctx"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "data",
+      "title": "Databases",
+      "order": 8,
+      "sections": [
+        {
+          "title": "",
+          "body": "The framework has no database. Use any client, keep it in one place, and wrap each\noperation in `ctx.DB` so that it appears in traces and metrics.",
+          "symbols": []
+        },
+        {
+          "title": "Ctx.DB",
+          "body": "Runs a function and measures it as a database operation. An error raised by the\nfunction reaches the caller with the same kind.\n\n- `system` — the OpenTelemetry name of the database: `postgresql`, `mysql`, `sqlite`, `redis`.\n- `statement` — the statement, recorded in the trace. Use placeholders, never values.\n- `f` — the function that does the work.\n\n```p21\nuse p21.db\nuse p21.pg\nuse p21@OWNER/micro@v0\n\nconst FIND := \"SELECT product FROM orders WHERE id = $1\"\n\nfunc product(ctx: micro.Ctx, pool: *pg.Pool, id: int) : string {\n    found := db.Result{}\n    _, err := ctx.DB(\"postgresql\", FIND, func() {\n        x, e := pool.Query(FIND, [db.Int(id)])\n        if (e != null) { error(e) }\n        found = x\n    })\n    if (err != null) { error(err) }\n    if (len(found.Rows) == 0) { error(\"no such order\", \"notfound\") }\n    return found.Rows[0][0].Str()\n}\n\nfunc main() {\n    s := micro.New(\"orders\")\n    pool := pg.NewPool(micro.EnvRequired(\"DATABASE_URL\"), 10)\n    s.Get(\"/orders/:id/product\", func(r: *micro.Request) {\n        name, err := product(r.Ctx, &pool, 1)\n        if (err != null) { error(err) }\n        r.Text(200, name)\n    })\n    s.Run()\n}\n```",
+          "symbols": [
+            "Ctx.DB"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "telemetry",
+      "title": "Traces, metrics and logs",
+      "order": 9,
+      "sections": [
+        {
+          "title": "",
+          "body": "The service sends the three signals to an OpenTelemetry Collector with OTLP over\nHTTP, in JSON, by default to `http://localhost:4318`. Sending happens in the\nbackground, so a slow or missing collector never delays a request.\n\nRecorded without any code:\n\n| Signal | What |\n|---|---|\n| Traces | requests, calls to services, database operations in `ctx.DB`, messages sent and processed |\n| Metrics | `http.server.request.duration`, `http.client.request.duration`, `db.client.operation.duration`, `messaging.client.operation.duration`, `messaging.process.duration` |\n| Logs | one line per request, start-up, shutdown and every 5xx, each with its trace |\n\nA trace continues across services through the `traceparent` header.\n\nUp to 4096 spans and 4096 logs wait in memory; beyond that, new ones are dropped.\nWith heavy traffic keep only a share of the traces, for example one in ten:\n\n```sh\nOTEL_TRACES_SAMPLER=parentbased_traceidratio\nOTEL_TRACES_SAMPLER_ARG=0.1\n```\n\nNever log or attach secrets or personal data.",
+          "symbols": []
+        },
+        {
+          "title": "Ctx.Debug, Ctx.Info, Ctx.Warn, Ctx.Error",
+          "body": "Write a log line linked to the current trace. `LOG_LEVEL` sets the minimum level.\n\n- `msg` — a constant text. Put what varies in the fields.\n- `fields` — a JSON object, or `json.Null()`.\n\n```p21\nf := json.Object()\nf.Set(\"order.id\", json.Int(id))\nctx.Info(\"order created\", f)\n```",
+          "symbols": [
+            "Ctx.Debug",
+            "Ctx.Info",
+            "Ctx.Warn",
+            "Ctx.Error"
+          ]
+        },
+        {
+          "title": "Service.Info, Service.Warn, Service.Error",
+          "body": "The same outside a request, with no trace.\n\n- `msg` — the text.\n- `fields` — a JSON object, or `json.Null()`.",
+          "symbols": [
+            "Service.Info",
+            "Service.Warn",
+            "Service.Error"
+          ]
+        },
+        {
+          "title": "Ctx.Count, Service.Count",
+          "body": "Add to a business counter.\n\n- `name` — the metric name, such as `orders.created`.\n- `n` — how much to add.\n- `attrs` — a JSON object, or `json.Null()`. Use attributes with few possible values, never identifiers: a service keeps at most 2000 series.\n\n```p21\na := json.Object()\na.Set(\"channel\", json.Str(\"web\"))\nctx.Count(\"orders.created\", 1, a)\n```",
+          "symbols": [
+            "Ctx.Count",
+            "Service.Count"
+          ]
+        },
+        {
+          "title": "Ctx.Span",
+          "body": "Measures a part of the work as a span. Use the context the function receives, so\nthat calls and logs inside it appear under the span. An error marks the span as\nfailed and reaches the caller.\n\n- `name` — a constant name.\n- `f` — the function to measure.\n\n```p21\n_, err := ctx.Span(\"calculate price\", func(ctx: micro.Ctx) {\n    ctx.Debug(\"calculating\", json.Null())\n})\nif (err != null) { error(err) }\n```",
+          "symbols": [
+            "Ctx.Span"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "operations",
+      "title": "Running in production",
+      "order": 10,
+      "sections": [
+        {
+          "title": "",
+          "body": "**Health.** `/livez` answers 200 while the process responds. `/readyz` answers 200\nwhen the service can receive traffic, and 503 when a check fails or the service is\nstopping. Neither needs a token or appears in the telemetry.\n\n**Shutdown.** After SIGTERM:\n\n1. `/readyz` becomes 503.\n2. The service keeps serving for `DRAIN_MS`, while the load balancer notices.\n3. Messages and jobs in progress finish, and the broker is closed.\n4. Requests in progress finish and the remaining telemetry is sent.\n\nGive the platform more time than `DRAIN_MS` plus `REQUEST_TIMEOUT_MS` before it\nkills the process.\n\n**Limits.** `MAX_BODY` answers 413, `MAX_INFLIGHT` 503, `RATE_LIMIT` 429 and\n`REQUEST_TIMEOUT_MS` 504. A deadline interrupts a handler that is waiting on the\nnetwork, a database or a timer; it cannot interrupt a loop that only computes.\n\n`RATE_LIMIT` counts by client address, with bursts of up to two seconds. Behind a\nproxy set `TRUST_PROXY=true`, or every request counts as the proxy. Never set it\nwithout a proxy, because callers could then invent their address.\n\n`MAX_INFLIGHT` and `RATE_LIMIT` apply to each process, not to all replicas.\n\n**TLS.** `TLS_CERT` and `TLS_KEY` serve HTTPS. Adding `TLS_CLIENT_CA` requires a\nclient certificate (mTLS), and the service also presents its own when it calls\nothers. `TLS_CA` is the authority trusted in those calls.\n\n**Response headers.** Every answer has `x-content-type-options`, `cache-control:\nno-store` and a restrictive `content-security-policy`. A handler can replace the\nlast two.",
+          "symbols": []
+        },
+        {
+          "title": "Service.Ready",
+          "body": "Adds a check to `/readyz`. Check what this replica needs to serve requests, such as\nits database. Do not check other services: one failure would take every replica\nout.\n\n- `check` — returns true when ready. An error counts as not ready.\n\n```p21\ns.Ready(func() : bool { return connected() })\n```",
+          "symbols": [
+            "Service.Ready"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "settings",
+      "title": "Settings",
+      "order": 11,
+      "sections": [
+        {
+          "title": "",
+          "body": "Every setting is an environment variable. A `.env` file in the working directory is\nread when the service starts.\n\n**Server**\n\n| Setting | Default | Meaning |\n|---|---|---|\n| `HOST` | `0.0.0.0` | address to listen on |\n| `PORT` | `8080` | port |\n| `WORKERS` | `1` | processes; memory state and limits are per process |\n| `MAX_BODY` | `1048576` | largest request body, in bytes |\n| `MAX_INFLIGHT` | `1000` | requests in progress before answering 503 |\n| `RATE_LIMIT` | `0` | requests per second per client address; 0 is no limit |\n| `TRUST_PROXY` | `false` | read the client address from `X-Forwarded-For` |\n| `REQUEST_TIMEOUT_MS` | `15000` | deadline of a request, message or job |\n| `IDLE_TIMEOUT_MS` | `60000` | idle connection lifetime |\n| `DRAIN_MS` | `5000` | how long to keep serving after SIGTERM |\n| `TLS_CERT` | | certificate file; enables HTTPS |\n| `TLS_KEY` | | private key file |\n| `TLS_CLIENT_CA` | | authority of the client certificates; enables mTLS |\n\n**Access**\n\n| Setting | Default | Meaning |\n|---|---|---|\n| `AUTH` | `on` | `off` opens every route, for development only |\n| `AUTH_ISSUER` | | issuer address, exactly as in the token |\n| `AUTH_AUDIENCE` | | accepted audiences, separated by commas |\n| `AUTH_JWKS_URL` | discovered | address of the signing keys |\n| `AUTH_ISSUERS` | | names of several issuers; replaces the three above |\n| `AUTH_<NAME>_ISSUER` | | the same, for one of the named issuers |\n| `AUTH_<NAME>_AUDIENCE` | | the same, for one of the named issuers |\n| `AUTH_<NAME>_JWKS_URL` | discovered | the same, for one of the named issuers |\n\n**Calls and messages**\n\n| Setting | Default | Meaning |\n|---|---|---|\n| `<SERVICE>_URL` | `http://<service>:8080` | address of another service |\n| `CALL_TIMEOUT_MS` | `3000` | deadline of each wait in a call |\n| `TLS_CA` | system | authority trusted when calling services |\n| `AUTH_CLIENT_ID` | | identity of the service for calls without a user |\n| `AUTH_CLIENT_SECRET` | | its secret |\n| `AUTH_CLIENT_SCOPE` | | scopes to request |\n| `AUTH_CLIENT_ISSUER` | `default` | which of `AUTH_ISSUERS` gives the token |\n| `MAX_DELIVER` | `5` | deliveries of a message before it goes to the `dlq` |\n\n**Telemetry**\n\n| Setting | Default | Meaning |\n|---|---|---|\n| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |\n| `ACCESS_LOG` | `true` | one log line per request |\n| `SERVICE_VERSION` | | version shown in the telemetry |\n| `OTEL_SERVICE_NAME` | name in `New` | service name |\n| `OTEL_SDK_DISABLED` | `false` | send nothing; console logs stay on |\n| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` | collector address |\n| `OTEL_EXPORTER_OTLP_HEADERS` | | extra headers, `name=value` separated by commas |\n| `OTEL_EXPORTER_OTLP_TIMEOUT` | `10000` | deadline of each wait when sending, in milliseconds |\n| `OTEL_TRACES_EXPORTER` | `otlp` | `otlp` or `none` |\n| `OTEL_METRICS_EXPORTER` | `otlp` | `otlp` or `none` |\n| `OTEL_LOGS_EXPORTER` | `otlp,console` | `otlp`, `console`, both or `none` |\n| `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | milliseconds between metric exports |\n| `OTEL_TRACES_SAMPLER` | `parentbased_always_on` | any standard sampler name |\n| `OTEL_TRACES_SAMPLER_ARG` | `1.0` | share of traces kept by the ratio samplers |\n| `OTEL_RESOURCE_ATTRIBUTES` | | extra attributes, `name=value` separated by commas |\n\nRead the settings of your own service with the same functions, so that a wrong\nvalue stops it at start-up.",
+          "symbols": []
+        },
+        {
+          "title": "Env",
+          "body": "Returns a variable, or the default when it is empty or missing.\n\n- `name` — the variable.\n- `default` — the value to use instead.\n\n```p21\nregion := micro.Env(\"REGION\", \"eu-west\")\n@region\n```",
+          "symbols": [
+            "Env"
+          ]
+        },
+        {
+          "title": "EnvInt",
+          "body": "Returns a whole number. Text or a negative number is an error of kind `config`.\n\n- `name` — the variable.\n- `default` — the value to use instead.",
+          "symbols": [
+            "EnvInt"
+          ]
+        },
+        {
+          "title": "EnvBool",
+          "body": "Returns a boolean. It accepts `true`, `1`, `on`, `false`, `0` and `off`, in any\ncase; anything else is an error of kind `config`.\n\n- `name` — the variable.\n- `default` — the value to use instead.",
+          "symbols": [
+            "EnvBool"
+          ]
+        },
+        {
+          "title": "EnvRequired",
+          "body": "Returns a variable that must exist. When it is missing, an error of kind `config`\nnames it.\n\n- `name` — the variable.\n\n```p21\nurl := micro.EnvRequired(\"DATABASE_URL\")\n@len(url)\n```",
+          "symbols": [
+            "EnvRequired"
+          ]
+        }
+      ]
+    }
+  ],
+  "symbols": [
+    {
+      "name": "Route",
+      "kind": "type",
+      "signature": "type Route {\n    Method: string\n    Path: string\n}",
+      "members": [
+        "Method",
+        "Path"
+      ],
+      "topic": "access"
+    },
+    {
+      "name": "Ctx",
+      "kind": "type",
+      "signature": "type Ctx {\n    Subject: string\n    Issuer: string\n    Claims: json.Value\n    TraceId: string\n}",
+      "members": [
+        "Subject",
+        "Issuer",
+        "Claims",
+        "TraceId"
+      ],
+      "topic": "calls"
+    },
+    {
+      "name": "Request",
+      "kind": "type",
+      "signature": "type Request {\n    Ctx: Ctx\n    HTTP: *server.Ctx\n}",
+      "members": [
+        "Ctx",
+        "HTTP"
+      ],
+      "topic": "routes"
+    },
+    {
+      "name": "Message",
+      "kind": "type",
+      "signature": "type Message {\n    Ctx: Ctx\n    Subject: string\n    Id: string\n    Data: json.Value\n    Attempt: int\n}",
+      "members": [
+        "Ctx",
+        "Subject",
+        "Id",
+        "Data",
+        "Attempt"
+      ],
+      "topic": "messages"
+    },
+    {
+      "name": "Event",
+      "kind": "type",
+      "signature": "type Event {\n    Id: string @serialize(\"id\")\n    Subject: string @serialize(\"subject\")\n    Headers: map[string]string @serialize(\"headers\")\n    Data: string @serialize(\"data\")\n}",
+      "members": [
+        "Id",
+        "Subject",
+        "Headers",
+        "Data"
+      ],
+      "topic": "messages"
+    },
+    {
+      "name": "Service",
+      "kind": "type",
+      "signature": "type Service {\n    Name: string\n    App: web.App\n}",
+      "members": [
+        "Name",
+        "App"
+      ],
+      "topic": "index"
+    },
+    {
+      "name": "Broker",
+      "kind": "interface",
+      "signature": "interface Broker {\n    Publish(string, string, map[string]string, u8[])\n    Subscribe(string, string, int, int, int, func(string, map[string]string, u8[], int) : int)\n    Close()\n}",
+      "members": [
+        "Publish",
+        "Subscribe",
+        "Close"
+      ],
+      "topic": "messages"
+    },
+    {
+      "name": "Env",
+      "kind": "function",
+      "signature": "func Env(name: string, default: string) : string",
+      "members": [
+        "name",
+        "default"
+      ],
+      "topic": "settings"
+    },
+    {
+      "name": "EnvInt",
+      "kind": "function",
+      "signature": "func EnvInt(name: string, default: int) : int",
+      "members": [
+        "name",
+        "default"
+      ],
+      "topic": "settings"
+    },
+    {
+      "name": "EnvBool",
+      "kind": "function",
+      "signature": "func EnvBool(name: string, default: bool) : bool",
+      "members": [
+        "name",
+        "default"
+      ],
+      "topic": "settings"
+    },
+    {
+      "name": "EnvRequired",
+      "kind": "function",
+      "signature": "func EnvRequired(name: string) : string",
+      "members": [
+        "name"
+      ],
+      "topic": "settings"
+    },
+    {
+      "name": "New",
+      "kind": "function",
+      "signature": "func New(name: string) : *Service",
+      "members": [
+        "name"
+      ],
+      "topic": "index"
+    },
+    {
+      "name": "Service.Get",
+      "kind": "method",
+      "signature": "func (*Service) Get(path: string, h: func(*Request)) : *Route",
+      "members": [
+        "path",
+        "h"
+      ],
+      "topic": "routes"
+    },
+    {
+      "name": "Service.Post",
+      "kind": "method",
+      "signature": "func (*Service) Post(path: string, h: func(*Request)) : *Route",
+      "members": [
+        "path",
+        "h"
+      ],
+      "topic": "routes"
+    },
+    {
+      "name": "Service.Put",
+      "kind": "method",
+      "signature": "func (*Service) Put(path: string, h: func(*Request)) : *Route",
+      "members": [
+        "path",
+        "h"
+      ],
+      "topic": "routes"
+    },
+    {
+      "name": "Service.Patch",
+      "kind": "method",
+      "signature": "func (*Service) Patch(path: string, h: func(*Request)) : *Route",
+      "members": [
+        "path",
+        "h"
+      ],
+      "topic": "routes"
+    },
+    {
+      "name": "Service.Delete",
+      "kind": "method",
+      "signature": "func (*Service) Delete(path: string, h: func(*Request)) : *Route",
+      "members": [
+        "path",
+        "h"
+      ],
+      "topic": "routes"
+    },
+    {
+      "name": "Service.Handle",
+      "kind": "method",
+      "signature": "func (*Service) Handle(method: string, path: string, h: func(*Request)) : *Route",
+      "members": [
+        "method",
+        "path",
+        "h"
+      ],
+      "topic": "routes"
+    },
+    {
+      "name": "Route.Anonymous",
+      "kind": "method",
+      "signature": "func (*Route) Anonymous() : *Route",
+      "members": [],
+      "topic": "access"
+    },
+    {
+      "name": "Route.Scope",
+      "kind": "method",
+      "signature": "func (*Route) Scope(name: string) : *Route",
+      "members": [
+        "name"
+      ],
+      "topic": "access"
+    },
+    {
+      "name": "Route.Role",
+      "kind": "method",
+      "signature": "func (*Route) Role(name: string) : *Route",
+      "members": [
+        "name"
+      ],
+      "topic": "access"
+    },
+    {
+      "name": "Route.Issuer",
+      "kind": "method",
+      "signature": "func (*Route) Issuer(name: string) : *Route",
+      "members": [
+        "name"
+      ],
+      "topic": "access"
+    },
+    {
+      "name": "Service.Scope",
+      "kind": "method",
+      "signature": "func (*Service) Scope(name: string)",
+      "members": [
+        "name"
+      ],
+      "topic": "access"
+    },
+    {
+      "name": "Service.Role",
+      "kind": "method",
+      "signature": "func (*Service) Role(name: string)",
+      "members": [
+        "name"
+      ],
+      "topic": "access"
+    },
+    {
+      "name": "Service.Issuer",
+      "kind": "method",
+      "signature": "func (*Service) Issuer(name: string)",
+      "members": [
+        "name"
+      ],
+      "topic": "access"
+    },
+    {
+      "name": "Service.Anonymous",
+      "kind": "method",
+      "signature": "func (*Service) Anonymous()",
+      "members": [],
+      "topic": "access"
+    },
+    {
+      "name": "Ctx.Call",
+      "kind": "method",
+      "signature": "func (Ctx) Call(service: string, method: string, path: string, body: json.Value) : json.Value",
+      "members": [
+        "service",
+        "method",
+        "path",
+        "body"
+      ],
+      "topic": "calls"
+    },
+    {
+      "name": "Ctx.Send",
+      "kind": "method",
+      "signature": "func (Ctx) Send(service: string, method: string, path: string, body: json.Value, headers: map[string]string) : http.Response",
+      "members": [
+        "service",
+        "method",
+        "path",
+        "body",
+        "headers"
+      ],
+      "topic": "calls"
+    },
+    {
+      "name": "Request.Param",
+      "kind": "method",
+      "signature": "func (*Request) Param(name: string) : string",
+      "members": [
+        "name"
+      ],
+      "topic": "routes"
+    },
+    {
+      "name": "Request.Query",
+      "kind": "method",
+      "signature": "func (*Request) Query(name: string) : string",
+      "members": [
+        "name"
+      ],
+      "topic": "routes"
+    },
+    {
+      "name": "Request.Header",
+      "kind": "method",
+      "signature": "func (*Request) Header(name: string) : string",
+      "members": [
+        "name"
+      ],
+      "topic": "routes"
+    },
+    {
+      "name": "Request.JSON",
+      "kind": "method",
+      "signature": "func (*Request) JSON(status: int, v: json.Value)",
+      "members": [
+        "status",
+        "v"
+      ],
+      "topic": "routes"
+    },
+    {
+      "name": "Request.Text",
+      "kind": "method",
+      "signature": "func (*Request) Text(status: int, text: string)",
+      "members": [
+        "status",
+        "text"
+      ],
+      "topic": "routes"
+    },
+    {
+      "name": "Request.NoContent",
+      "kind": "method",
+      "signature": "func (*Request) NoContent()",
+      "members": [],
+      "topic": "routes"
+    },
+    {
+      "name": "Request.Body",
+      "kind": "method",
+      "signature": "func (*Request) Body(d: meta.Decl) : json.Value",
+      "members": [
+        "d"
+      ],
+      "topic": "routes"
+    },
+    {
+      "name": "Ctx.Count",
+      "kind": "method",
+      "signature": "func (Ctx) Count(name: string, n: int, attrs: json.Value)",
+      "members": [
+        "name",
+        "n",
+        "attrs"
+      ],
+      "topic": "telemetry"
+    },
+    {
+      "name": "Ctx.DB",
+      "kind": "method",
+      "signature": "func (Ctx) DB(system: string, statement: string, f: func())",
+      "members": [
+        "system",
+        "statement",
+        "f"
+      ],
+      "topic": "data"
+    },
+    {
+      "name": "Service.Broker",
+      "kind": "method",
+      "signature": "func (*Service) Broker(b: Broker)",
+      "members": [
+        "b"
+      ],
+      "topic": "messages"
+    },
+    {
+      "name": "Service.On",
+      "kind": "method",
+      "signature": "func (*Service) On(subject: string, workers: int, h: func(*Message))",
+      "members": [
+        "subject",
+        "workers",
+        "h"
+      ],
+      "topic": "messages"
+    },
+    {
+      "name": "Ctx.Event",
+      "kind": "method",
+      "signature": "func (Ctx) Event(subject: string, data: json.Value) : Event",
+      "members": [
+        "subject",
+        "data"
+      ],
+      "topic": "messages"
+    },
+    {
+      "name": "Service.Publish",
+      "kind": "method",
+      "signature": "func (*Service) Publish(e: Event)",
+      "members": [
+        "e"
+      ],
+      "topic": "messages"
+    },
+    {
+      "name": "Ctx.Publish",
+      "kind": "method",
+      "signature": "func (Ctx) Publish(e: Event)",
+      "members": [
+        "e"
+      ],
+      "topic": "messages"
+    },
+    {
+      "name": "Service.Ctx",
+      "kind": "method",
+      "signature": "func (*Service) Ctx() : Ctx",
+      "members": [],
+      "topic": "jobs"
+    },
+    {
+      "name": "Service.Every",
+      "kind": "method",
+      "signature": "func (*Service) Every(ms: int, name: string, f: func(Ctx))",
+      "members": [
+        "ms",
+        "name",
+        "f"
+      ],
+      "topic": "jobs"
+    },
+    {
+      "name": "Ctx.Debug",
+      "kind": "method",
+      "signature": "func (Ctx) Debug(msg: string, fields: json.Value)",
+      "members": [
+        "msg",
+        "fields"
+      ],
+      "topic": "telemetry"
+    },
+    {
+      "name": "Ctx.Info",
+      "kind": "method",
+      "signature": "func (Ctx) Info(msg: string, fields: json.Value)",
+      "members": [
+        "msg",
+        "fields"
+      ],
+      "topic": "telemetry"
+    },
+    {
+      "name": "Ctx.Warn",
+      "kind": "method",
+      "signature": "func (Ctx) Warn(msg: string, fields: json.Value)",
+      "members": [
+        "msg",
+        "fields"
+      ],
+      "topic": "telemetry"
+    },
+    {
+      "name": "Ctx.Error",
+      "kind": "method",
+      "signature": "func (Ctx) Error(msg: string, fields: json.Value)",
+      "members": [
+        "msg",
+        "fields"
+      ],
+      "topic": "telemetry"
+    },
+    {
+      "name": "Service.Info",
+      "kind": "method",
+      "signature": "func (*Service) Info(msg: string, fields: json.Value)",
+      "members": [
+        "msg",
+        "fields"
+      ],
+      "topic": "telemetry"
+    },
+    {
+      "name": "Service.Warn",
+      "kind": "method",
+      "signature": "func (*Service) Warn(msg: string, fields: json.Value)",
+      "members": [
+        "msg",
+        "fields"
+      ],
+      "topic": "telemetry"
+    },
+    {
+      "name": "Service.Error",
+      "kind": "method",
+      "signature": "func (*Service) Error(msg: string, fields: json.Value)",
+      "members": [
+        "msg",
+        "fields"
+      ],
+      "topic": "telemetry"
+    },
+    {
+      "name": "Service.Count",
+      "kind": "method",
+      "signature": "func (*Service) Count(name: string, n: int, attrs: json.Value)",
+      "members": [
+        "name",
+        "n",
+        "attrs"
+      ],
+      "topic": "telemetry"
+    },
+    {
+      "name": "Service.Ready",
+      "kind": "method",
+      "signature": "func (*Service) Ready(check: func() : bool)",
+      "members": [
+        "check"
+      ],
+      "topic": "operations"
+    },
+    {
+      "name": "Service.Run",
+      "kind": "method",
+      "signature": "func (*Service) Run()",
+      "members": [],
+      "topic": "index"
+    },
+    {
+      "name": "Ctx.Span",
+      "kind": "method",
+      "signature": "func (Ctx) Span(name: string, f: func(Ctx))",
+      "members": [
+        "name",
+        "f"
+      ],
+      "topic": "telemetry"
+    }
+  ],
+  "settings": [
+    {
+      "name": "HOST",
+      "default": "0.0.0.0",
+      "description": "address to listen on"
+    },
+    {
+      "name": "PORT",
+      "default": "8080",
+      "description": "port"
+    },
+    {
+      "name": "WORKERS",
+      "default": "1",
+      "description": "processes; memory state and limits are per process"
+    },
+    {
+      "name": "MAX_BODY",
+      "default": "1048576",
+      "description": "largest request body, in bytes"
+    },
+    {
+      "name": "MAX_INFLIGHT",
+      "default": "1000",
+      "description": "requests in progress before answering 503"
+    },
+    {
+      "name": "RATE_LIMIT",
+      "default": "0",
+      "description": "requests per second per client address; 0 is no limit"
+    },
+    {
+      "name": "TRUST_PROXY",
+      "default": "false",
+      "description": "read the client address from `X-Forwarded-For`"
+    },
+    {
+      "name": "REQUEST_TIMEOUT_MS",
+      "default": "15000",
+      "description": "deadline of a request, message or job"
+    },
+    {
+      "name": "IDLE_TIMEOUT_MS",
+      "default": "60000",
+      "description": "idle connection lifetime"
+    },
+    {
+      "name": "DRAIN_MS",
+      "default": "5000",
+      "description": "how long to keep serving after SIGTERM"
+    },
+    {
+      "name": "TLS_CERT",
+      "default": "",
+      "description": "certificate file; enables HTTPS"
+    },
+    {
+      "name": "TLS_KEY",
+      "default": "",
+      "description": "private key file"
+    },
+    {
+      "name": "TLS_CLIENT_CA",
+      "default": "",
+      "description": "authority of the client certificates; enables mTLS"
+    },
+    {
+      "name": "AUTH",
+      "default": "on",
+      "description": "`off` opens every route, for development only"
+    },
+    {
+      "name": "AUTH_ISSUER",
+      "default": "",
+      "description": "issuer address, exactly as in the token"
+    },
+    {
+      "name": "AUTH_AUDIENCE",
+      "default": "",
+      "description": "accepted audiences, separated by commas"
+    },
+    {
+      "name": "AUTH_JWKS_URL",
+      "default": "discovered",
+      "description": "address of the signing keys"
+    },
+    {
+      "name": "AUTH_ISSUERS",
+      "default": "",
+      "description": "names of several issuers; replaces the three above"
+    },
+    {
+      "name": "AUTH_<NAME>_ISSUER",
+      "default": "",
+      "description": "the same, for one of the named issuers"
+    },
+    {
+      "name": "AUTH_<NAME>_AUDIENCE",
+      "default": "",
+      "description": "the same, for one of the named issuers"
+    },
+    {
+      "name": "AUTH_<NAME>_JWKS_URL",
+      "default": "discovered",
+      "description": "the same, for one of the named issuers"
+    },
+    {
+      "name": "CALL_TIMEOUT_MS",
+      "default": "3000",
+      "description": "deadline of each wait in a call"
+    },
+    {
+      "name": "TLS_CA",
+      "default": "system",
+      "description": "authority trusted when calling services"
+    },
+    {
+      "name": "AUTH_CLIENT_ID",
+      "default": "",
+      "description": "identity of the service for calls without a user"
+    },
+    {
+      "name": "AUTH_CLIENT_SECRET",
+      "default": "",
+      "description": "its secret"
+    },
+    {
+      "name": "AUTH_CLIENT_SCOPE",
+      "default": "",
+      "description": "scopes to request"
+    },
+    {
+      "name": "AUTH_CLIENT_ISSUER",
+      "default": "default",
+      "description": "which of `AUTH_ISSUERS` gives the token"
+    },
+    {
+      "name": "MAX_DELIVER",
+      "default": "5",
+      "description": "deliveries of a message before it goes to the `dlq`"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "default": "INFO",
+      "description": "`DEBUG`, `INFO`, `WARN` or `ERROR`"
+    },
+    {
+      "name": "ACCESS_LOG",
+      "default": "true",
+      "description": "one log line per request"
+    },
+    {
+      "name": "SERVICE_VERSION",
+      "default": "",
+      "description": "version shown in the telemetry"
+    },
+    {
+      "name": "OTEL_SERVICE_NAME",
+      "default": "name in `New",
+      "description": "service name"
+    },
+    {
+      "name": "OTEL_SDK_DISABLED",
+      "default": "false",
+      "description": "send nothing; console logs stay on"
+    },
+    {
+      "name": "OTEL_EXPORTER_OTLP_ENDPOINT",
+      "default": "http://localhost:4318",
+      "description": "collector address"
+    },
+    {
+      "name": "OTEL_EXPORTER_OTLP_HEADERS",
+      "default": "",
+      "description": "extra headers, `name=value` separated by commas"
+    },
+    {
+      "name": "OTEL_EXPORTER_OTLP_TIMEOUT",
+      "default": "10000",
+      "description": "deadline of each wait when sending, in milliseconds"
+    },
+    {
+      "name": "OTEL_TRACES_EXPORTER",
+      "default": "otlp",
+      "description": "`otlp` or `none`"
+    },
+    {
+      "name": "OTEL_METRICS_EXPORTER",
+      "default": "otlp",
+      "description": "`otlp` or `none`"
+    },
+    {
+      "name": "OTEL_LOGS_EXPORTER",
+      "default": "otlp,console",
+      "description": "`otlp`, `console`, both or `none`"
+    },
+    {
+      "name": "OTEL_METRIC_EXPORT_INTERVAL",
+      "default": "60000",
+      "description": "milliseconds between metric exports"
+    },
+    {
+      "name": "OTEL_TRACES_SAMPLER",
+      "default": "parentbased_always_on",
+      "description": "any standard sampler name"
+    },
+    {
+      "name": "OTEL_TRACES_SAMPLER_ARG",
+      "default": "1.0",
+      "description": "share of traces kept by the ratio samplers"
+    },
+    {
+      "name": "OTEL_RESOURCE_ATTRIBUTES",
+      "default": "",
+      "description": "extra attributes, `name=value` separated by commas"
+    }
+  ],
+  "changes": [
+    {
+      "version": "0.4",
+      "items": [
+        "Documentation of the whole module in `docs/`, checked against the code.",
+        "Internal constants are no longer public."
+      ]
+    },
+    {
+      "version": "0.3",
+      "items": [
+        "First version as a separate package."
+      ]
+    }
+  ]
+}

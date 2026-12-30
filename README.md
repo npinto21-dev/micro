@@ -1,18 +1,22 @@
 # micro
 
-Framework de microserviços em Pinto21: acesso por rota (OIDC), prazos, erros
-RFC 9457, chamadas entre serviços, mensagens e telemetria OpenTelemetry.
+Microservice framework for Pinto21: access control per route, deadlines, standard
+errors, service calls, messages and OpenTelemetry.
 
 ```p21
 use p21.json
 use p21@OWNER/micro@v0
 
-s := micro.New("hello")
-s.Get("/hello", func(r: *micro.Request) { r.JSON(200, json.Str("olá")) }).Anonymous()
-s.Run()
+func main() {
+    s := micro.New("hello")
+    s.Get("/hello", func(r: *micro.Request) { r.JSON(200, json.Str("hello")) }).Anonymous()
+    s.Run()
+}
 ```
 
-`OWNER` é a conta do GitHub onde está este repositório. Depois de escrever o
-`use`: `p21c mod tidy .` descarrega a versão e fixa-a no `p21.lock`.
+`OWNER` is the GitHub account that hosts this repository. `p21c mod tidy .`
+downloads the package and pins its version.
 
-Exemplos, modelo recomendado e gerador de projetos: repositório `p21-micro`.
+- [Getting started](docs/index.md)
+- [Full reference](docs/reference.md)
+- [Changelog](CHANGELOG.md)

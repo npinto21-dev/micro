@@ -1,4 +1,4 @@
-package micro@0.3
+package micro@0.4
 
 use p21.http
 use p21.json
@@ -7,16 +7,9 @@ use p21.time
 use p21.async
 use p21.crypto
 
-// ---- chamadas a outros serviços -----------------------------------------------------------------
-//
-// O endereço de "customers" é CUSTOMERS_URL ou, por omissão,
-// http://customers:8080 (o DNS do Kubernetes ou do compose). Cada chamada leva
-// o traceparent e o token do pedido, tem prazo (CALL_TIMEOUT_MS), repete quando
-// é seguro e tem um circuit breaker por serviço.
-
-const ATTEMPTS := 3
-const BREAK_AFTER := 5               // falhas seguidas que abrem o circuito
-const BREAK_MS := 5000               // tempo aberto, até deixar passar uma tentativa
+const attempts := 3
+const break_after := 5
+const break_ms := 5000
 
 type target {
     base: string
@@ -31,7 +24,6 @@ func new_client() : http.Client {
     c.MaxRedirects = 0
     c.MaxIdlePerHost = 64
     if (Env("TLS_CA", "") != "") { c.LoadCA(Env("TLS_CA", "")) }
-    // mTLS: o certificado do serviço também o identifica quando chama os outros
     if (Env("TLS_CERT", "") != "" and Env("TLS_CLIENT_CA", "") != "") { c.UseCertificate(Env("TLS_CERT", ""), EnvRequired("TLS_KEY")) }
     return c
 }
@@ -45,9 +37,6 @@ func (s: *Service) target_of(service: string) : *target {
     return t
 }
 
-// Pede a outro serviço e devolve o JSON de uma resposta 2xx (json null se vier
-// vazia). Os outros estados são erros: "notfound", "conflict", "invalid"... ou
-// "unavailable" se o serviço falhou. body: json.Null() se não houver.
 func (ctx: Ctx) Call(service: string, method: string, path: string, body: json.Value) : json.Value {
     r, err := ctx.Send(service, method, path, body, {})
     if (err != null) { error(err) }
@@ -71,15 +60,13 @@ func (ctx: Ctx) Call(service: string, method: string, path: string, body: json.V
 
 func retryable(status: int) : bool { return status == 429 or status == 502 or status == 503 or status == 504 }
 
-// Como Call, mas devolve a resposta tal como veio e aceita cabeçalhos. Só dá
-// erro ("unavailable") se não houver resposta. Um POST só é repetido se levar
-// um cabeçalho idempotency-key.
 func (ctx: Ctx) Send(service: string, method: string, path: string, body: json.Value, headers: map[string]string) : http.Response {
     s := ctx.s
     t := s.target_of(service)
     h := headers
     h["accept"] = "application/json"
     if (ctx.token != "" and not h.has("authorization")) { h["authorization"] = ctx.token }
+    // Never for HTTP requests: a caller must not gain the permissions of the service.
     if (ctx.own and s.credentials.id != "" and not h.has("authorization")) {
         tok, terr := s.own_token()
         if (terr != null) { error(terr) }
@@ -91,18 +78,18 @@ func (ctx: Ctx) Send(service: string, method: string, path: string, body: json.V
         data = json.Stringify(body)#u8[]
     }
     tries := 1
-    if (method == "GET" or method == "HEAD" or method == "PUT" or method == "DELETE" or h.has("idempotency-key")) { tries = ATTEMPTS }
+    if (method == "GET" or method == "HEAD" or method == "PUT" or method == "DELETE" or h.has("idempotency-key")) { tries = attempts }
     r := http.Response{}
     why := ""
     for (i := 0; i < tries; i++) {
-        if (i > 0) {                                   // 50, 100 ms... com aleatoriedade, para não baterem todos ao mesmo tempo
+        if (i > 0) {
             async.Sleep(crypto.RandomInt(50 * i) + 25 * i) else { error("cancelled", "unavailable") }
         }
         now := time.NowMs()
         if (now < t.openUntil or t.probing) { error($"%service: circuit open", "unavailable") }
         probe := t.openUntil > 0
         t.probing = probe
-        sp := ctx.begin(method, KIND_CLIENT)
+        sp := ctx.begin(method, kind_client)
         h["traceparent"] = traceparent(&sp)
         if (ctx.state != "") { h["tracestate"] = ctx.state }
         x, err := s.client.Do(method, t.base + path, h, data)
@@ -110,14 +97,14 @@ func (ctx: Ctx) Send(service: string, method: string, path: string, body: json.V
         why = ""
         if (err != null) { why = err.message } else { r = x }
         s.end_call(&sp, service, method, r.Status, why, i)
-        if (err != null and err.kind == "cancelled") { error(err) }   // o prazo do pedido acabou: não é culpa do destino
+        if (err != null and err.kind == "cancelled") { error(err) }
         if (why == "" and r.Status < 500) {
             t.failures = 0
             t.openUntil = 0
             if (r.Status != 429) { return r }
         } else {
             t.failures++
-            if (probe or t.failures >= BREAK_AFTER) { t.openUntil = time.NowMs() + BREAK_MS }
+            if (probe or t.failures >= break_after) { t.openUntil = time.NowMs() + break_ms }
         }
         if (why == "" and not retryable(r.Status)) { return r }
     }

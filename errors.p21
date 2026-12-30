@@ -1,14 +1,7 @@
-package micro@0.3
+package micro@0.4
 
 use p21.server
 use p21.json
-
-// ---- erros: o kind decide o estado HTTP ----------------------------------------------
-//
-//   error("no such order", "notfound")      → 404 application/problem+json
-//
-// Nos 5xx a mensagem fica nos logs e no trace; o cliente só recebe o título e
-// o traceId.
 
 func status_of(kind: string) : int {
     switch (kind) {
@@ -40,7 +33,6 @@ func title_of(status: int) : string {
     return "Internal Server Error"
 }
 
-// Responde com problem+json (RFC 9457).
 func problem(c: *server.Ctx, status: int, detail: string) {
     v := json.Object()
     v.Set("type", json.Str("about:blank"))

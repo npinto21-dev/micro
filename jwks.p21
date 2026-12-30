@@ -1,11 +1,9 @@
-package micro@0.3
+package micro@0.4
 
 use p21.json
 use p21.crypto
 use p21.encoding
 use p21.str
-
-// ---- chaves públicas em JWK (RFC 7517) → PEM, para o p21.crypto -------------------------------
 
 func der(tag: int, body: u8[]) : u8[] {
     out : u8[] = [tag#u8]
@@ -28,7 +26,6 @@ func cat(a: u8[], b: u8[]) : u8[] {
     return out
 }
 
-// Inteiro sem sinal: um 0 à frente se o primeiro bit for 1.
 func der_uint(b: u8[]) : u8[] {
     if (len(b) > 0 and b[0] >= 128) { return der(2, cat([0], b)) }
     return der(2, b)
@@ -79,7 +76,7 @@ func jwk_pem(k: json.Value) : string {
     return out + "-----END PUBLIC KEY-----\n"
 }
 
-// O algoritmo que se aceita com esta chave: é ela que decide, nunca o token.
+// The key decides the algorithm, never the token (algorithm confusion).
 func jwk_algs(k: json.Value) : string[] {
     alg := k.Get("alg").Str()
     if (alg != "") { return [alg] }

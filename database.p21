@@ -1,22 +1,12 @@
-package micro@0.3
+package micro@0.4
 
 use p21.json
 use p21.str
 
-// ---- acesso a dados: traces e métricas para qualquer base de dados ------------------------------
-//
-// A framework não conhece nenhuma: cada serviço escolhe a sua (ou nenhuma) e
-// passa por aqui o que quer ver medido. system é o nome do OpenTelemetry
-// ("postgresql", "sqlite", "mysql", "redis", ...). O texto não deve ter
-// valores: vai para o trace.
-//
-//   _, err := ctx.DB("postgresql", SQL, func() { rs = pool.Query(SQL, args) })
-//
-// O erro de f passa para quem chama, com o mesmo kind.
 func (ctx: Ctx) DB(system: string, statement: string, f: func()) {
     s := ctx.s
     op := str.Upper(str.Split(str.Trim(statement), " ")[0])
-    sp := ctx.begin(op, KIND_CLIENT)
+    sp := ctx.begin(op, kind_client)
     sp.attrs = attr("db.system.name", json.Str(system)) + "," + attr("db.operation.name", json.Str(op))
     _, err := f()
     if (err != null) {

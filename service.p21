@@ -1,28 +1,4 @@
-package micro@0.3
-
-// micro — framework de microserviços: escreve-se só a lógica de negócio.
-//
-//   s := micro.New("orders")
-//   s.Get("/orders/:id", func(r: *micro.Request) {
-//       v, err := r.Ctx.Call("customers", "GET", "/customers/1", json.Null())
-//       if (err != null) { error(err) }          // o kind do erro dá o estado HTTP
-//       r.JSON(200, v)
-//   })
-//   s.Run()
-//
-// Uma rota exige sempre um token válido, salvo se disser .Anonymous(). Cada
-// uma traz também: autorização por scope e papel, prazo, limites, erros em
-// problem+json (RFC 9457), traces, métricas e logs em OpenTelemetry (OTLP).
-// Tudo se configura por variáveis de ambiente: README.md.
-//
-//   service.p21  serviço e ciclo de vida            auth.p21      JWT/OIDC
-//   access.p21   rotas e quem as pode chamar        context.p21   Ctx e Request
-//   events.p21   mensagens e trabalhos periódicos
-//   request.p21  o caminho de cada pedido           jwks.p21      chaves públicas
-//   errors.p21   erros                              trace.p21     spans (W3C traceparent)
-//   client.p21   chamadas a outros serviços         logs.p21      logs
-//   database.p21 medir o acesso a dados             metrics.p21   métricas
-//   config.p21   ambiente                           otlp.p21      envio para o collector
+package micro@0.4
 
 use p21.web
 use p21.server
@@ -35,31 +11,29 @@ use p21.time
 
 type Service {
     Name: string
-    App: web.App                     // o p21.web por baixo, para o que a framework não cobre
-    checks: (func() : bool)[]        // /readyz
+    App: web.App
+    checks: (func() : bool)[]
     auth: auth
-    credentials: credentials         // credentials.p21
-    access: access                   // regra de todo o serviço (access.p21)
+    credentials: credentials
+    access: access
     routes: (*Route)[]
     otel: otel
     client: http.Client
-    targets: map[string]*target      // estado do circuit breaker por serviço
-    buckets: map[string]bucket       // rate limit por cliente
+    targets: map[string]*target
+    buckets: map[string]bucket
     inflight: int
     stopping: bool
-    broker: Broker                   // events.p21
+    broker: Broker
     hasBroker: bool
     listeners: listener[]
     jobs: job[]
     running: task[void][]
     timeoutMs: int
     maxInflight: int
-    rate: int                        // pedidos por segundo por cliente (0 = sem limite)
+    rate: int
     trustProxy: bool
 }
 
-// Lê a configuração (e o .env, se existir). Uma configuração inválida ou
-// insegura impede o arranque, em vez de falhar no primeiro pedido.
 func New(name: string) : *Service {
     if (io.Exists(".env")) { env.Load(".env") }
     s := new(Service)
@@ -83,9 +57,6 @@ func New(name: string) : *Service {
     return s
 }
 
-// ---- saúde e ciclo de vida -----------------------------------------------------------
-
-// Junta uma verificação ao /readyz (o Kubernetes só envia tráfego com 200).
 func (s: *Service) Ready(check: func() : bool) { s.checks.push(check) }
 
 func (s: *Service) readyz(c: *server.Ctx) {
@@ -98,9 +69,6 @@ func (s: *Service) readyz(c: *server.Ctx) {
     if (ok) { c.Text(200, "ok\n") } else { c.Text(503, "not ready\n") }
 }
 
-// Escuta e corre até SIGTERM/SIGINT. Depois do sinal: /readyz passa a 503,
-// atende mais DRAIN_MS (o balanceador deixa de enviar), acaba os pedidos em
-// curso e envia a telemetria que falta.
 func (s: *Service) Run() {
     _, aerr := s.check_access()
     if (aerr != null) { error(aerr) }
@@ -121,9 +89,8 @@ func (s: *Service) Run() {
         s.stopping = true
         async.Sleep(drain)
         s.stop_background()
-        s.flush()                      // com WORKERS > 1 o processo acaba no fim do Run
+        s.flush()
     }
-    // com vários processos cada um começa a enviar no primeiro pedido, já depois do fork
     if (s.App.Srv.Workers <= 1) { s.start_export() }
     _, berr := s.start_background()
     if (berr != null) { error(berr) }

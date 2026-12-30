@@ -1,24 +1,8 @@
-package micro@0.3
+package micro@0.4
 
 use p21.server
 use p21.json
 use p21.str
-
-// ---- rotas e quem as pode chamar --------------------------------------------------------------
-//
-//   s.Scope("orders")                                   // todas as rotas do serviço
-//   s.Get("/orders/:id", o.find)                        // a regra do serviço (sem regra: token válido)
-//   s.Post("/orders", o.create).Scope("orders:write")   // e mais este scope
-//   s.Delete("/orders/:id", o.remove).Role("admin")     // e um destes papéis
-//   s.Get("/catalog", o.catalog).Anonymous()            // sem token
-//
-// Com vários fornecedores (AUTH_ISSUERS), .Issuer("staff") só aceita os desse;
-// sem Issuer serve qualquer um dos configurados. Um papel vale o que vale quem
-// o deu: com vários fornecedores, .Role e .Scope sensíveis pedem também .Issuer.
-//
-// Vários Scope: são precisos todos. Vários Role: basta um. A verificação é
-// feita antes do handler; 401 sem token válido, 403 sem permissão. O que
-// depende dos dados (a encomenda é minha?) é do business, com ctx.Subject.
 
 type access {
     anonymous: bool
@@ -66,12 +50,10 @@ func (r: *Route) Issuer(name: string) : *Route {
     return r
 }
 
-// Regra de todas as rotas do serviço (menos as que digam .Anonymous()).
 func (s: *Service) Scope(name: string) { s.access.scopes.push(name) }
 func (s: *Service) Role(name: string) { s.access.roles.push(name) }
 func (s: *Service) Issuer(name: string) { s.access.issuers.push(name) }
 
-// Todo o serviço é público, menos as rotas que peçam um scope ou um papel.
 func (s: *Service) Anonymous() { s.access.anonymous = true }
 
 func (a: access) open() : bool { return len(a.scopes) == 0 and len(a.roles) == 0 and len(a.issuers) == 0 }
@@ -80,7 +62,6 @@ func (s: *Service) is_anonymous(r: *Route) : bool {
     return r.access.anonymous or (s.access.anonymous and r.access.open())
 }
 
-// Regras que se contradizem, ou autenticação por configurar, impedem o arranque.
 func (s: *Service) check_access() {
     if (s.access.anonymous and not s.access.open()) { error("the service is Anonymous() and also asks for a scope, role or issuer", "config") }
     needed := false
@@ -96,7 +77,6 @@ func (s: *Service) check_access() {
     }
 }
 
-// Quem pode chamar o quê, nos logs do arranque: vê-se sem ler o código.
 func (s: *Service) log_access() {
     for (r in s.routes) {
         who := "authenticated"
@@ -116,8 +96,6 @@ func (s: *Service) log_access() {
     }
 }
 
-// ---- autorização ----------------------------------------------------------------------------------
-
 func contains(list: string[], name: string) : bool {
     for (x in list) { if (x == name) { return true } }
     return false
@@ -128,8 +106,6 @@ func add(list: *(string[]), v: json.Value) {
     for (x in v.Items) { (*list).push(x.Str()) }
 }
 
-// Todos os scopes de a e, se pedir papéis, pelo menos um deles. Lê os claims
-// dos fornecedores comuns: scope/scp, roles (Entra ID) e realm_access.roles (Keycloak).
 func (a: access) allow(issuer: string, claims: json.Value) {
     if (len(a.issuers) > 0 and not contains(a.issuers, issuer)) { error("tokens of this issuer are not accepted here", "forbidden") }
     scopes : string[] = []

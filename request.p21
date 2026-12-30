@@ -1,15 +1,10 @@
-package micro@0.3
+package micro@0.4
 
 use p21.server
 use p21.json
 use p21.async
 use p21.str
 use p21.time
-
-// ---- o caminho de cada pedido ----------------------------------------------------------
-//
-// observe (todos): trace, métricas, log e cabeçalhos de segurança
-//   serve (cada rota): carga máxima → rate limit → autenticação e autorização → handler com prazo
 
 type outcome {
     kind: string
@@ -22,7 +17,7 @@ type bucket {
 }
 
 func (s: *Service) observe(c: *server.Ctx, next: func()) {
-    if (c.Path == "/livez" or c.Path == "/readyz") {     // as sondas não são tráfego
+    if (c.Path == "/livez" or c.Path == "/readyz") {
         next()
         return
     }
@@ -66,8 +61,6 @@ func (s: *Service) admit(r: *Route, q: *Request) {
     if (err != null) { error(err) }
 }
 
-// Corre f numa tarefa, para a poder cancelar no fim do prazo. Um pânico acaba
-// este pedido (ou mensagem) e não o serviço. kind "" se correu bem.
 func (s: *Service) guard(f: func()) : outcome {
     out := new(outcome)
     t := spawn(func() {
@@ -80,7 +73,7 @@ func (s: *Service) guard(f: func()) : outcome {
     _, late := await(t, s.timeoutMs)
     if (late != null) {
         t.Cancel()
-        await(t) else { }                 // só responde depois de f parar
+        await(t) else { }
         *out = outcome{ kind: "timeout", message: $"the handler took more than %1 ms", s.timeoutMs }
     }
     r := *out
@@ -101,8 +94,6 @@ func (s: *Service) fail(c: *server.Ctx, kind: string, msg: string) {
     problem(c, status, msg)
 }
 
-// ---- rate limit: token bucket por cliente, com rajadas até 2 segundos --------------------
-
 func (s: *Service) take(who: string) : bool {
     now := time.NowMs()
     limit := (s.rate * 2)#f64
@@ -122,15 +113,14 @@ func (s: *Service) take(who: string) : bool {
     return ok
 }
 
-// O IP do cliente. Atrás de um proxy (TRUST_PROXY=true) é o último do
-// X-Forwarded-For, o único que o próprio proxy escreveu.
 func client_ip(c: *server.Ctx, trustProxy: bool) : string {
     if (trustProxy) {
         list := str.Split(c.Header("x-forwarded-for"), ",")
+        // Only the last address was written by the proxy; the client controls the others.
         ip := str.Trim(list[len(list) - 1])
         if (ip != "") { return ip }
     }
     p := str.Split(c.Peer, ":")
-    if (len(p) != 2) { return c.Peer }     // IPv6
+    if (len(p) != 2) { return c.Peer }
     return p[0]
 }

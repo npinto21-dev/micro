@@ -1,10 +1,8 @@
-package micro@0.3
+package micro@0.4
 
 use p21.json
 
-// ---- métricas (OTLP, acumuladas desde o arranque) --------------------------------------------
-
-const MAX_SERIES := 2000             // tetos de cardinalidade: um atributo com ids não esgota a memória
+const max_series := 2000
 
 type series {
     name: string
@@ -16,13 +14,12 @@ type series {
     buckets: int[]
 }
 
-// Limites recomendados pelo OpenTelemetry para durações em segundos.
 bounds : f64[] = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0]
 
 func (s: *Service) series_of(name: string, unit: string, attrs: string, histogram: bool) : *series {
     key := name + "|" + attrs
     if (s.otel.series.has(key)) { return s.otel.series[key] }
-    if (len(s.otel.series) >= MAX_SERIES) { return null }
+    if (len(s.otel.series) >= max_series) { return null }
     m := new(series)
     m.name = name
     m.unit = unit
@@ -45,8 +42,6 @@ func (s: *Service) record(name: string, unit: string, attrs: string, ns: int) {
     m.sum += v
 }
 
-// Contador de negócio: s.Count("orders.created", 1, json.Null()). Os atributos
-// devem ter poucos valores possíveis (nunca ids).
 func (s: *Service) Count(name: string, n: int, attrs: json.Value) {
     if (not s.otel.metricExport) { return }
     a := ""

@@ -1,4 +1,4 @@
-package micro@0.3
+package micro@0.4
 
 use p21.server
 use p21.json
@@ -7,13 +7,11 @@ use p21.time
 use p21.crypto
 use p21.encoding
 
-// ---- spans e propagação (W3C Trace Context) -----------------------------------------------
-
-const KIND_INTERNAL := 1
-const KIND_SERVER := 2
-const KIND_CLIENT := 3
-const KIND_PRODUCER := 4
-const KIND_CONSUMER := 5
+const kind_internal := 1
+const kind_server := 2
+const kind_client := 3
+const kind_producer := 4
+const kind_consumer := 5
 
 type span {
     trace: string
@@ -21,9 +19,9 @@ type span {
     parent: string
     name: string
     kind: int
-    start: int                 // ns desde 1970
-    attrs: string              // atributos OTLP já em JSON, separados por vírgulas
-    err: string                // != "": o span falhou
+    start: int
+    attrs: string
+    err: string
     sampled: bool
 }
 
@@ -35,10 +33,9 @@ func lower_hex(t: string, n: int) : bool {
         if (not ((x >= 48 and x <= 57) or (x >= 97 and x <= 102))) { return false }
         if (x != 48) { zero = false }
     }
-    return not zero                                   // só zeros é inválido
+    return not zero
 }
 
-// "00-<trace>-<span>-<flags>" → [trace, span, "1" se amostrado]; [] se for inválido.
 func parse_traceparent(h: string) : string[] {
     p := str.Split(h, "-")
     if (len(p) < 4 or len(p[0]) != 2 or p[0] == "ff" or len(p[3]) != 2) { return [] }
@@ -53,7 +50,7 @@ func parse_traceparent(h: string) : string[] {
 func (s: *Service) now() : int { return s.otel.epoch + time.MonoNs() }
 
 func (s: *Service) begin_server(c: *server.Ctx) : span {
-    sp := span{ kind: KIND_SERVER, start: s.now() }
+    sp := span{ kind: kind_server, start: s.now() }
     up := parse_traceparent(c.Header("traceparent"))
     if (len(up) == 3) {
         sp.trace = up[0]
@@ -112,7 +109,6 @@ func (s: *Service) end_server(c: *server.Ctx, sp: *span) {
     }
 }
 
-// Span filho do atual.
 func (ctx: Ctx) begin(name: string, kind: int) : span {
     return span{ trace: ctx.TraceId, parent: ctx.span, id: encoding.Hex(crypto.RandomBytes(8)),
                  name: name, kind: kind, start: ctx.s.now(), sampled: ctx.sampled }
@@ -125,17 +121,14 @@ func traceparent(sp: *span) : string {
     return "00-" + sp.trace + "-" + sp.id + "-00"
 }
 
-// O contexto para o que se passa dentro de um span.
 func (ctx: Ctx) within(sp: *span) : Ctx {
     in := ctx
     in.span = sp.id
     return in
 }
 
-// Mede uma parte do trabalho. O que usar o ctx recebido fica por baixo.
-//   ctx.Span("price", func(ctx: micro.Ctx) { ... })
 func (ctx: Ctx) Span(name: string, f: func(Ctx)) {
-    sp := ctx.begin(name, KIND_INTERNAL)
+    sp := ctx.begin(name, kind_internal)
     _, err := f(ctx.within(&sp))
     if (err != null) { sp.err = err.message }
     ctx.s.end(&sp)
