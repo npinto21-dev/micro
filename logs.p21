@@ -1,4 +1,4 @@
-package micro@0.6
+package micro@0.7
 
 use p21.json
 use p21.time
@@ -22,9 +22,13 @@ func severity(level: string) : int {
 }
 
 func (s: *Service) log(level: string, msg: string, trace: string, id: string, fields: json.Value) {
+    if (severity(level) >= s.otel.logLevel) { s.write_log(level, msg, trace, id, fields, false) }
+}
+
+func (s: *Service) write_log(level: string, msg: string, trace: string, id: string, fields: json.Value, required: bool) {
     sev := severity(level)
-    if (sev < s.otel.logLevel) { return }
-    if (s.otel.logConsole) {
+    full := len(s.otel.logs) >= _MAX_QUEUE
+    if (s.otel.logConsole or (required and (full or not s.otel.logExport))) {
         v := json.Object()
         v.Set("time", json.Str(time.ISO(time.NowMs())))
         v.Set("level", json.Str(level))
@@ -38,7 +42,7 @@ func (s: *Service) log(level: string, msg: string, trace: string, id: string, fi
         @"%1", json.Stringify(v)
     }
     if (not s.otel.logExport) { return }
-    if (len(s.otel.logs) >= _MAX_QUEUE) {
+    if (full) {
         s.otel.dropped++
         return
     }

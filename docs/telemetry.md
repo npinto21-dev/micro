@@ -1,6 +1,6 @@
 ---
 title: Traces, metrics and logs
-order: 9
+order: 10
 ---
 The service sends the three signals to an OpenTelemetry Collector with OTLP over
 HTTP, in JSON, by default to `http://localhost:4318`. Sending happens in the

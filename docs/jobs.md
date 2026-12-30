@@ -1,6 +1,6 @@
 ---
 title: Periodic jobs
-order: 7
+order: 8
 ---
 A job runs inside the service at a fixed interval, until the service stops.
 

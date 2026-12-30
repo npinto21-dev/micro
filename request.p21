@@ -1,4 +1,4 @@
-package micro@0.6
+package micro@0.7
 
 use p21.server
 use p21.json
@@ -39,6 +39,7 @@ func (s: *Service) serve(r: *Route, c: *server.Ctx, h: func(*Request)) {
     q := new(Request)
     q.HTTP = c
     q.Ctx = Ctx{ s: s, TraceId: c.Values["trace"], span: c.Values["span"], sampled: c.Values["sampled"] != "", state: c.Header("tracestate") }
+    if (r.action != "") { q.audit = json.Object() }
     _, err := s.admit(r, q)
     if (err != null) { s.fail(c, err.kind, err.message) } else {
         o := s.guard(func() {
@@ -50,6 +51,7 @@ func (s: *Service) serve(r: *Route, c: *server.Ctx, h: func(*Request)) {
             s.fail(c, o.kind, o.message)
         }
     }
+    if (r.action != "") { s.write_audit(r, q) }
     *q = Request{}
     free(q)
 }

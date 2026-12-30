@@ -1,6 +1,6 @@
 ---
 title: Settings
-order: 11
+order: 12
 ---
 Every setting is an environment variable. A `.env` file in the working directory is
 read when the service starts.

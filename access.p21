@@ -1,4 +1,4 @@
-package micro@0.6
+package micro@0.7
 
 use p21.server
 use p21.json
@@ -15,6 +15,7 @@ type Route {
     Method: string
     Path: string
     access: access
+    action: string
 }
 
 func (s: *Service) Get(path: string, h: func(*Request)) : *Route { return s.Handle("GET", path, h) }
@@ -92,6 +93,7 @@ func (s: *Service) log_access() {
         f.Set("http.request.method", json.Str(r.Method))
         f.Set("http.route", json.Str(r.Path))
         f.Set("access", json.Str(who))
+        if (r.action != "") { f.Set("audit.action", json.Str(r.action)) }
         s.Info("route", f)
     }
 }

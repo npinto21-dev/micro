@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7
+
+- `Route.Audit` records who did what in a route, with refusals and failures.
+  `Request.Audit` adds details to the record.
+
 ## 0.6
 
 - `Service.App` is now `Service.Server`, the HTTP server itself: `s.App.Static(...)` becomes

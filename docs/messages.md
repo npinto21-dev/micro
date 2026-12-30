@@ -1,6 +1,6 @@
 ---
 title: Messages
-order: 6
+order: 7
 ---
 A service publishes and receives messages through a broker. The framework knows
 no broker in particular: it accepts any value with the `Broker` methods, and the

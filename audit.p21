@@ -1,0 +1,36 @@
+package micro@0.7
+
+use p21.server
+use p21.json
+
+func (r: *Route) Audit(action: string) : *Route {
+    if (action == "") { error($"%r.Method %r.Path: Audit needs the name of the action", "config") }
+    r.action = action
+    return r
+}
+
+func (r: *Request) Audit(name: string, value: json.Value) {
+    if (r.audit.Kind == json.OBJECT) { r.audit.Set(name, value) }
+}
+
+func outcome_of(status: int) : string {
+    if (status == 401 or status == 403) { return "denied" }
+    if (status >= 400) { return "failure" }
+    return "success"
+}
+
+func (s: *Service) write_audit(r: *Route, q: *Request) {
+    c := q.HTTP
+    f := q.audit
+    f.Set("audit.action", json.Str(r.action))
+    f.Set("audit.outcome", json.Str(outcome_of(c.Status)))
+    f.Set("user.id", json.Str(q.Ctx.Subject))
+    f.Set("audit.issuer", json.Str(q.Ctx.Issuer))
+    f.Set("client.address", json.Str(client_ip(c, s.trustProxy)))
+    f.Set("http.request.method", json.Str(c.Method))
+    f.Set("http.route", json.Str(r.Path))
+    f.Set("url.path", json.Str(c.Path))
+    f.Set("http.response.status_code", json.Int(c.Status))
+    f.Set("error.type", json.Str(c.Values["error.type"]))
+    s.write_log("INFO", "audit", q.Ctx.TraceId, q.Ctx.span, f, true)
+}

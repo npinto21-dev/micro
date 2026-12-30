@@ -1,6 +1,6 @@
 ---
 title: Running in production
-order: 10
+order: 11
 ---
 **Health.** `/livez` answers 200 while the process responds. `/readyz` answers 200
 when the service can receive traffic, and 503 when a check fails or the service is

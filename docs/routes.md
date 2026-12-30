@@ -12,7 +12,7 @@ of the path, read with `r.Param("*")`.
 ## Service.Get, Service.Post, Service.Put, Service.Patch, Service.Delete
 
 Register a route for one HTTP method. They return the `Route`, to add access
-rules to it.
+rules or an audit to it.
 
 - `path` — the path, such as `/orders/:id`.
 - `h` — the handler. It runs in its own task and is cancelled after `REQUEST_TIMEOUT_MS`.

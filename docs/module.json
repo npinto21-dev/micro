@@ -2,7 +2,7 @@
   "schema": 1,
   "module": {
     "name": "micro",
-    "version": "0.6",
+    "version": "0.7",
     "imports": [
       "p21.server",
       "p21.net",
@@ -21,7 +21,7 @@
       "p21.io",
       "p21.env"
     ],
-    "interface": "85c59e79e9417f7d"
+    "interface": "f5bd678ccb1c03a3"
   },
   "topics": [
     {
@@ -69,7 +69,7 @@
         },
         {
           "title": "Service.Get, Service.Post, Service.Put, Service.Patch, Service.Delete",
-          "body": "Register a route for one HTTP method. They return the `Route`, to add access\nrules to it.\n\n- `path` — the path, such as `/orders/:id`.\n- `h` — the handler. It runs in its own task and is cancelled after `REQUEST_TIMEOUT_MS`.\n\n```p21\ns.Get(\"/orders/:id\", find)\ns.Post(\"/orders\", create).Scope(\"orders:write\")\ns.Delete(\"/orders/:id\", remove).Role(\"admin\")\n```",
+          "body": "Register a route for one HTTP method. They return the `Route`, to add access\nrules or an audit to it.\n\n- `path` — the path, such as `/orders/:id`.\n- `h` — the handler. It runs in its own task and is cancelled after `REQUEST_TIMEOUT_MS`.\n\n```p21\ns.Get(\"/orders/:id\", find)\ns.Post(\"/orders\", create).Scope(\"orders:write\")\ns.Delete(\"/orders/:id\", remove).Role(\"admin\")\n```",
           "symbols": [
             "Service.Get",
             "Service.Post",
@@ -207,9 +207,35 @@
       ]
     },
     {
+      "id": "audit",
+      "title": "Audit",
+      "order": 4,
+      "sections": [
+        {
+          "title": "",
+          "body": "An audit answers who did what, when, and with what result. Name the action on the\nroute, and every call is recorded, also the refused and the failed ones.\n\n```p21\ns.Delete(\"/orders/:id\", remove).Role(\"admin\").Audit(\"order.delete\")\n```\n\nEach record is a log with the text `audit`, linked to the trace, with these fields:\n\n| Field | What |\n|---|---|\n| `audit.action` | the name given on the route |\n| `audit.outcome` | `success`, `denied` (401 or 403) or `failure` (any other error) |\n| `user.id`, `audit.issuer` | who: the subject and the issuer of the token. Empty without a valid token |\n| `client.address` | from where |\n| `http.request.method`, `http.route`, `url.path` | what was called |\n| `http.response.status_code`, `error.type` | the result |\n\nAfter a timeout the outcome is `failure`, but the operation may have\nbeen done: the record describes the answer, not the data.\n\n**Where it goes.** The same way as the other logs, whatever `LOG_LEVEL` says. When\nlogs are not exported, or the queue is full, the record is written to the console. In\nthe Collector, route the logs with `audit.action` to a storage of their own, with the\nretention and access that the audit needs; the application logs usually have neither.\n\n**What it does not guarantee.** The record leaves in the background, after the answer:\none still waiting is lost if the process is killed. When losing one is not acceptable,\nkeep the console exporter on, or save the record in the database, in the transaction\nof the operation itself.\n\nRequests refused before reaching the route, such as a body above `MAX_BODY`, are not recorded.\nNeither are messages and periodic jobs.",
+          "symbols": []
+        },
+        {
+          "title": "Route.Audit",
+          "body": "Records every call to the route. It fails at start-up without a name.\n\n- `action` — the name of the action, such as `order.delete`. Keep it stable: searches depend on it.",
+          "symbols": [
+            "Route.Audit"
+          ]
+        },
+        {
+          "title": "Request.Audit",
+          "body": "Adds a detail to the record of the current request, such as the identifier of what was\ncreated. It has no effect in a route without `Route.Audit`, and does not replace the fields above.\n\n- `name` — the name of the field.\n- `value` — the value. Never secrets, and personal data only when the audit requires it.\n\n```p21\nr.Audit(\"order.id\", json.Int(id))\n```",
+          "symbols": [
+            "Request.Audit"
+          ]
+        }
+      ]
+    },
+    {
       "id": "errors",
       "title": "Errors",
-      "order": 4,
+      "order": 5,
       "sections": [
         {
           "title": "",
@@ -221,7 +247,7 @@
     {
       "id": "calls",
       "title": "Context and calls",
-      "order": 5,
+      "order": 6,
       "sections": [
         {
           "title": "",
@@ -254,7 +280,7 @@
     {
       "id": "messages",
       "title": "Messages",
-      "order": 6,
+      "order": 7,
       "sections": [
         {
           "title": "",
@@ -316,7 +342,7 @@
     {
       "id": "jobs",
       "title": "Periodic jobs",
-      "order": 7,
+      "order": 8,
       "sections": [
         {
           "title": "",
@@ -342,7 +368,7 @@
     {
       "id": "data",
       "title": "Databases",
-      "order": 8,
+      "order": 9,
       "sections": [
         {
           "title": "",
@@ -361,7 +387,7 @@
     {
       "id": "telemetry",
       "title": "Traces, metrics and logs",
-      "order": 9,
+      "order": 10,
       "sections": [
         {
           "title": "",
@@ -407,7 +433,7 @@
     {
       "id": "operations",
       "title": "Running in production",
-      "order": 10,
+      "order": 11,
       "sections": [
         {
           "title": "",
@@ -426,7 +452,7 @@
     {
       "id": "settings",
       "title": "Settings",
-      "order": 11,
+      "order": 12,
       "sections": [
         {
           "title": "",
@@ -721,6 +747,25 @@
       "signature": "func (*Service) Anonymous()",
       "members": [],
       "topic": "access"
+    },
+    {
+      "name": "Route.Audit",
+      "kind": "method",
+      "signature": "func (*Route) Audit(action: string) : *Route",
+      "members": [
+        "action"
+      ],
+      "topic": "audit"
+    },
+    {
+      "name": "Request.Audit",
+      "kind": "method",
+      "signature": "func (*Request) Audit(name: string, value: json.Value)",
+      "members": [
+        "name",
+        "value"
+      ],
+      "topic": "audit"
     },
     {
       "name": "Ctx.Call",
@@ -1254,6 +1299,12 @@
     }
   ],
   "changes": [
+    {
+      "version": "0.7",
+      "items": [
+        "`Route.Audit` records who did what in a route, with refusals and failures. `Request.Audit` adds details to the record."
+      ]
+    },
     {
       "version": "0.6",
       "items": [

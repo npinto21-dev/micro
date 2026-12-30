@@ -1,6 +1,6 @@
 ---
 title: Errors
-order: 4
+order: 5
 ---
 Handlers report failures with `error(message, kind)`. The kind decides the HTTP
 status, and the answer is `application/problem+json` (RFC 9457).

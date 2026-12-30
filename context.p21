@@ -1,4 +1,4 @@
-package micro@0.6
+package micro@0.7
 
 use p21.server
 use p21.json
@@ -23,6 +23,7 @@ type Ctx {
 type Request {
     Ctx: Ctx
     HTTP: *server.Ctx
+    audit: json.Value
 }
 
 func (r: *Request) Param(name: string) : string { return r.HTTP.Param(name) }

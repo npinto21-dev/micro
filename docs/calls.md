@@ -1,6 +1,6 @@
 ---
 title: Context and calls
-order: 5
+order: 6
 ---
 `micro.Ctx` says who is asking and in which trace. It is the same for a request,
 a message or a job, so make it the first parameter of the business code.
