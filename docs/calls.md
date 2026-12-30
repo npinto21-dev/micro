@@ -31,6 +31,8 @@ A value: copy it freely and use it from several tasks.
 
 - `Subject` — the `sub` of the token, or `""` without a user.
 - `Issuer` — the name of the issuer that authenticated the user.
+- `Roles` — the roles of the token, read from the claims set for its issuer.
+- `Scopes` — the scopes of the token, read the same way.
 - `Claims` — all the claims of the token.
 - `TraceId` — the trace identifier.
 

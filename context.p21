@@ -1,4 +1,4 @@
-package micro@0.4
+package micro@0.5
 
 use p21.server
 use p21.json
@@ -9,6 +9,8 @@ type Ctx {
     s: *Service
     Subject: string
     Issuer: string
+    Roles: string[]
+    Scopes: string[]
     Claims: json.Value
     TraceId: string
     span: string

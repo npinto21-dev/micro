@@ -19,8 +19,7 @@ Service rules and route rules both apply. The start-up log lists each route
 with its final rule.
 
 Tokens are JWTs from OpenID Connect issuers such as Keycloak, Entra ID or Auth0.
-Scopes are read from `scope` and `scp`, roles from `roles` and
-`realm_access.roles`. Signing keys are discovered, cached and refreshed.
+Signing keys are discovered, cached and refreshed.
 
 **One issuer**
 
@@ -42,6 +41,34 @@ AUTH_PARTNERS_AUDIENCE=orders
 
 A role is only as trustworthy as whoever granted it. With several issuers, add
 `.Issuer` to every route protected by a sensitive role or scope.
+
+**Custom claim names.** By default, scopes are read from `scope` and `scp`, roles
+from `roles` and `realm_access.roles`. When an issuer uses other names, list them,
+separated by commas:
+
+```sh
+AUTH_ROLES_CLAIM=https://shop.example.com/roles,groups
+AUTH_SCOPES_CLAIM=permissions
+```
+
+| Issuer | Usual `AUTH_ROLES_CLAIM` |
+|---|---|
+| Keycloak, realm roles | the default |
+| Keycloak, client roles | `resource_access.<client>.roles` |
+| Entra ID, app roles | the default |
+| Entra ID, groups | `groups` (identifiers, not names) |
+| Auth0 | the namespaced claim added by your Action, such as `https://shop.example.com/roles` |
+| Amazon Cognito | `cognito:groups` |
+
+- The list replaces the default. Add the default names to it to keep them.
+- A `.` goes into a nested object. A claim whose own name has dots is found too.
+- The value is an array of strings, or one string separated by spaces. Roles given
+  as the keys of an object are not read.
+- With several issuers, set it for each: `AUTH_PARTNERS_ROLES_CLAIM`.
+- Only list claims that the issuer controls, never one that users can edit.
+
+The code does not change: `.Role("admin")` checks the values found there, and the
+handler reads them in `ctx.Roles` and `ctx.Scopes`.
 
 **Development without tokens**: `AUTH=off`. Every route is open and the service
 logs a warning.

@@ -2,7 +2,7 @@
   "schema": 1,
   "module": {
     "name": "micro",
-    "version": "0.4",
+    "version": "0.5",
     "imports": [
       "p21.server",
       "p21.net",
@@ -21,7 +21,7 @@
       "p21.io",
       "p21.env"
     ],
-    "interface": "79fb60864635b5f2"
+    "interface": "05ad8f92f2f4c4eb"
   },
   "topics": [
     {
@@ -150,7 +150,7 @@
       "sections": [
         {
           "title": "",
-          "body": "Every route needs a valid token unless it says otherwise. Rules are declared\nwhere the route is registered, for one route or for the whole service, and are\nchecked before the handler runs.\n\n| Rule | Meaning |\n|---|---|\n| none | any valid token |\n| `.Anonymous()` | no token |\n| `.Scope(\"a\")`, repeated | the token has all the scopes |\n| `.Role(\"a\")`, repeated | the token has at least one of the roles |\n| `.Issuer(\"a\")`, repeated | the token comes from one of the named issuers |\n\nA missing or invalid token gets 401; a valid token without permission gets 403.\nService rules and route rules both apply. The start-up log lists each route\nwith its final rule.\n\nTokens are JWTs from OpenID Connect issuers such as Keycloak, Entra ID or Auth0.\nScopes are read from `scope` and `scp`, roles from `roles` and\n`realm_access.roles`. Signing keys are discovered, cached and refreshed.\n\n**One issuer**\n\n```sh\nAUTH_ISSUER=https://login.example.com/realms/shop\nAUTH_AUDIENCE=orders\n```\n\n**Several issuers**, for example staff and partners. Each one has its own keys\nand audiences, and a token from any other issuer is refused.\n\n```sh\nAUTH_ISSUERS=staff,partners\nAUTH_STAFF_ISSUER=https://login.example.com/realms/staff\nAUTH_STAFF_AUDIENCE=orders\nAUTH_PARTNERS_ISSUER=https://partners.example.com\nAUTH_PARTNERS_AUDIENCE=orders\n```\n\nA role is only as trustworthy as whoever granted it. With several issuers, add\n`.Issuer` to every route protected by a sensitive role or scope.\n\n**Development without tokens**: `AUTH=off`. Every route is open and the service\nlogs a warning.\n\nRules that depend on data, such as \"only the owner sees this order\", belong in\nthe business code. Compare both `ctx.Issuer` and `ctx.Subject`, because a\nsubject is only unique within its issuer.",
+          "body": "Every route needs a valid token unless it says otherwise. Rules are declared\nwhere the route is registered, for one route or for the whole service, and are\nchecked before the handler runs.\n\n| Rule | Meaning |\n|---|---|\n| none | any valid token |\n| `.Anonymous()` | no token |\n| `.Scope(\"a\")`, repeated | the token has all the scopes |\n| `.Role(\"a\")`, repeated | the token has at least one of the roles |\n| `.Issuer(\"a\")`, repeated | the token comes from one of the named issuers |\n\nA missing or invalid token gets 401; a valid token without permission gets 403.\nService rules and route rules both apply. The start-up log lists each route\nwith its final rule.\n\nTokens are JWTs from OpenID Connect issuers such as Keycloak, Entra ID or Auth0.\nSigning keys are discovered, cached and refreshed.\n\n**One issuer**\n\n```sh\nAUTH_ISSUER=https://login.example.com/realms/shop\nAUTH_AUDIENCE=orders\n```\n\n**Several issuers**, for example staff and partners. Each one has its own keys\nand audiences, and a token from any other issuer is refused.\n\n```sh\nAUTH_ISSUERS=staff,partners\nAUTH_STAFF_ISSUER=https://login.example.com/realms/staff\nAUTH_STAFF_AUDIENCE=orders\nAUTH_PARTNERS_ISSUER=https://partners.example.com\nAUTH_PARTNERS_AUDIENCE=orders\n```\n\nA role is only as trustworthy as whoever granted it. With several issuers, add\n`.Issuer` to every route protected by a sensitive role or scope.\n\n**Custom claim names.** By default, scopes are read from `scope` and `scp`, roles\nfrom `roles` and `realm_access.roles`. When an issuer uses other names, list them,\nseparated by commas:\n\n```sh\nAUTH_ROLES_CLAIM=https://shop.example.com/roles,groups\nAUTH_SCOPES_CLAIM=permissions\n```\n\n| Issuer | Usual `AUTH_ROLES_CLAIM` |\n|---|---|\n| Keycloak, realm roles | the default |\n| Keycloak, client roles | `resource_access.<client>.roles` |\n| Entra ID, app roles | the default |\n| Entra ID, groups | `groups` (identifiers, not names) |\n| Auth0 | the namespaced claim added by your Action, such as `https://shop.example.com/roles` |\n| Amazon Cognito | `cognito:groups` |\n\n- The list replaces the default. Add the default names to it to keep them.\n- A `.` goes into a nested object. A claim whose own name has dots is found too.\n- The value is an array of strings, or one string separated by spaces. Roles given\n  as the keys of an object are not read.\n- With several issuers, set it for each: `AUTH_PARTNERS_ROLES_CLAIM`.\n- Only list claims that the issuer controls, never one that users can edit.\n\nThe code does not change: `.Role(\"admin\")` checks the values found there, and the\nhandler reads them in `ctx.Roles` and `ctx.Scopes`.\n\n**Development without tokens**: `AUTH=off`. Every route is open and the service\nlogs a warning.\n\nRules that depend on data, such as \"only the owner sees this order\", belong in\nthe business code. Compare both `ctx.Issuer` and `ctx.Subject`, because a\nsubject is only unique within its issuer.",
           "symbols": []
         },
         {
@@ -230,7 +230,7 @@
         },
         {
           "title": "Ctx",
-          "body": "A value: copy it freely and use it from several tasks.\n\n- `Subject` — the `sub` of the token, or `\"\"` without a user.\n- `Issuer` — the name of the issuer that authenticated the user.\n- `Claims` — all the claims of the token.\n- `TraceId` — the trace identifier.\n\n```p21\nowner := ctx.Issuer + \"/\" + ctx.Subject\nemail := ctx.Claims.Get(\"email\").Str()\n@\"%owner %email\"\n```",
+          "body": "A value: copy it freely and use it from several tasks.\n\n- `Subject` — the `sub` of the token, or `\"\"` without a user.\n- `Issuer` — the name of the issuer that authenticated the user.\n- `Roles` — the roles of the token, read from the claims set for its issuer.\n- `Scopes` — the scopes of the token, read the same way.\n- `Claims` — all the claims of the token.\n- `TraceId` — the trace identifier.\n\n```p21\nowner := ctx.Issuer + \"/\" + ctx.Subject\nemail := ctx.Claims.Get(\"email\").Str()\n@\"%owner %email\"\n```",
           "symbols": [
             "Ctx"
           ]
@@ -430,7 +430,7 @@
       "sections": [
         {
           "title": "",
-          "body": "Every setting is an environment variable. A `.env` file in the working directory is\nread when the service starts.\n\n**Server**\n\n| Setting | Default | Meaning |\n|---|---|---|\n| `HOST` | `0.0.0.0` | address to listen on |\n| `PORT` | `8080` | port |\n| `WORKERS` | `1` | processes; memory state and limits are per process |\n| `MAX_BODY` | `1048576` | largest request body, in bytes |\n| `MAX_INFLIGHT` | `1000` | requests in progress before answering 503 |\n| `RATE_LIMIT` | `0` | requests per second per client address; 0 is no limit |\n| `TRUST_PROXY` | `false` | read the client address from `X-Forwarded-For` |\n| `REQUEST_TIMEOUT_MS` | `15000` | deadline of a request, message or job |\n| `IDLE_TIMEOUT_MS` | `60000` | idle connection lifetime |\n| `DRAIN_MS` | `5000` | how long to keep serving after SIGTERM |\n| `TLS_CERT` | | certificate file; enables HTTPS |\n| `TLS_KEY` | | private key file |\n| `TLS_CLIENT_CA` | | authority of the client certificates; enables mTLS |\n\n**Access**\n\n| Setting | Default | Meaning |\n|---|---|---|\n| `AUTH` | `on` | `off` opens every route, for development only |\n| `AUTH_ISSUER` | | issuer address, exactly as in the token |\n| `AUTH_AUDIENCE` | | accepted audiences, separated by commas |\n| `AUTH_JWKS_URL` | discovered | address of the signing keys |\n| `AUTH_ISSUERS` | | names of several issuers; replaces the three above |\n| `AUTH_<NAME>_ISSUER` | | the same, for one of the named issuers |\n| `AUTH_<NAME>_AUDIENCE` | | the same, for one of the named issuers |\n| `AUTH_<NAME>_JWKS_URL` | discovered | the same, for one of the named issuers |\n\n**Calls and messages**\n\n| Setting | Default | Meaning |\n|---|---|---|\n| `<SERVICE>_URL` | `http://<service>:8080` | address of another service |\n| `CALL_TIMEOUT_MS` | `3000` | deadline of each wait in a call |\n| `TLS_CA` | system | authority trusted when calling services |\n| `AUTH_CLIENT_ID` | | identity of the service for calls without a user |\n| `AUTH_CLIENT_SECRET` | | its secret |\n| `AUTH_CLIENT_SCOPE` | | scopes to request |\n| `AUTH_CLIENT_ISSUER` | `default` | which of `AUTH_ISSUERS` gives the token |\n| `MAX_DELIVER` | `5` | deliveries of a message before it goes to the `dlq` |\n\n**Telemetry**\n\n| Setting | Default | Meaning |\n|---|---|---|\n| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |\n| `ACCESS_LOG` | `true` | one log line per request |\n| `SERVICE_VERSION` | | version shown in the telemetry |\n| `OTEL_SERVICE_NAME` | name in `New` | service name |\n| `OTEL_SDK_DISABLED` | `false` | send nothing; console logs stay on |\n| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` | collector address |\n| `OTEL_EXPORTER_OTLP_HEADERS` | | extra headers, `name=value` separated by commas |\n| `OTEL_EXPORTER_OTLP_TIMEOUT` | `10000` | deadline of each wait when sending, in milliseconds |\n| `OTEL_TRACES_EXPORTER` | `otlp` | `otlp` or `none` |\n| `OTEL_METRICS_EXPORTER` | `otlp` | `otlp` or `none` |\n| `OTEL_LOGS_EXPORTER` | `otlp,console` | `otlp`, `console`, both or `none` |\n| `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | milliseconds between metric exports |\n| `OTEL_TRACES_SAMPLER` | `parentbased_always_on` | any standard sampler name |\n| `OTEL_TRACES_SAMPLER_ARG` | `1.0` | share of traces kept by the ratio samplers |\n| `OTEL_RESOURCE_ATTRIBUTES` | | extra attributes, `name=value` separated by commas |\n\nRead the settings of your own service with the same functions, so that a wrong\nvalue stops it at start-up.",
+          "body": "Every setting is an environment variable. A `.env` file in the working directory is\nread when the service starts.\n\n**Server**\n\n| Setting | Default | Meaning |\n|---|---|---|\n| `HOST` | `0.0.0.0` | address to listen on |\n| `PORT` | `8080` | port |\n| `WORKERS` | `1` | processes; memory state and limits are per process |\n| `MAX_BODY` | `1048576` | largest request body, in bytes |\n| `MAX_INFLIGHT` | `1000` | requests in progress before answering 503 |\n| `RATE_LIMIT` | `0` | requests per second per client address; 0 is no limit |\n| `TRUST_PROXY` | `false` | read the client address from `X-Forwarded-For` |\n| `REQUEST_TIMEOUT_MS` | `15000` | deadline of a request, message or job |\n| `IDLE_TIMEOUT_MS` | `60000` | idle connection lifetime |\n| `DRAIN_MS` | `5000` | how long to keep serving after SIGTERM |\n| `TLS_CERT` | | certificate file; enables HTTPS |\n| `TLS_KEY` | | private key file |\n| `TLS_CLIENT_CA` | | authority of the client certificates; enables mTLS |\n\n**Access**\n\n| Setting | Default | Meaning |\n|---|---|---|\n| `AUTH` | `on` | `off` opens every route, for development only |\n| `AUTH_ISSUER` | | issuer address, exactly as in the token |\n| `AUTH_AUDIENCE` | | accepted audiences, separated by commas |\n| `AUTH_JWKS_URL` | discovered | address of the signing keys |\n| `AUTH_ROLES_CLAIM` | `roles,realm_access.roles` | claims with the roles, separated by commas |\n| `AUTH_SCOPES_CLAIM` | `scope,scp` | claims with the scopes, separated by commas |\n| `AUTH_ISSUERS` | | names of several issuers; replaces the five above |\n| `AUTH_<NAME>_ISSUER` | | the same, for one of the named issuers |\n| `AUTH_<NAME>_AUDIENCE` | | the same, for one of the named issuers |\n| `AUTH_<NAME>_JWKS_URL` | discovered | the same, for one of the named issuers |\n| `AUTH_<NAME>_ROLES_CLAIM` | `roles,realm_access.roles` | the same, for one of the named issuers |\n| `AUTH_<NAME>_SCOPES_CLAIM` | `scope,scp` | the same, for one of the named issuers |\n\n**Calls and messages**\n\n| Setting | Default | Meaning |\n|---|---|---|\n| `<SERVICE>_URL` | `http://<service>:8080` | address of another service |\n| `CALL_TIMEOUT_MS` | `3000` | deadline of each wait in a call |\n| `TLS_CA` | system | authority trusted when calling services |\n| `AUTH_CLIENT_ID` | | identity of the service for calls without a user |\n| `AUTH_CLIENT_SECRET` | | its secret |\n| `AUTH_CLIENT_SCOPE` | | scopes to request |\n| `AUTH_CLIENT_ISSUER` | `default` | which of `AUTH_ISSUERS` gives the token |\n| `MAX_DELIVER` | `5` | deliveries of a message before it goes to the `dlq` |\n\n**Telemetry**\n\n| Setting | Default | Meaning |\n|---|---|---|\n| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |\n| `ACCESS_LOG` | `true` | one log line per request |\n| `SERVICE_VERSION` | | version shown in the telemetry |\n| `OTEL_SERVICE_NAME` | name in `New` | service name |\n| `OTEL_SDK_DISABLED` | `false` | send nothing; console logs stay on |\n| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` | collector address |\n| `OTEL_EXPORTER_OTLP_HEADERS` | | extra headers, `name=value` separated by commas |\n| `OTEL_EXPORTER_OTLP_TIMEOUT` | `10000` | deadline of each wait when sending, in milliseconds |\n| `OTEL_TRACES_EXPORTER` | `otlp` | `otlp` or `none` |\n| `OTEL_METRICS_EXPORTER` | `otlp` | `otlp` or `none` |\n| `OTEL_LOGS_EXPORTER` | `otlp,console` | `otlp`, `console`, both or `none` |\n| `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | milliseconds between metric exports |\n| `OTEL_TRACES_SAMPLER` | `parentbased_always_on` | any standard sampler name |\n| `OTEL_TRACES_SAMPLER_ARG` | `1.0` | share of traces kept by the ratio samplers |\n| `OTEL_RESOURCE_ATTRIBUTES` | | extra attributes, `name=value` separated by commas |\n\nRead the settings of your own service with the same functions, so that a wrong\nvalue stops it at start-up.",
           "symbols": []
         },
         {
@@ -478,10 +478,12 @@
     {
       "name": "Ctx",
       "kind": "type",
-      "signature": "type Ctx {\n    Subject: string\n    Issuer: string\n    Claims: json.Value\n    TraceId: string\n}",
+      "signature": "type Ctx {\n    Subject: string\n    Issuer: string\n    Roles: string[]\n    Scopes: string[]\n    Claims: json.Value\n    TraceId: string\n}",
       "members": [
         "Subject",
         "Issuer",
+        "Roles",
+        "Scopes",
         "Claims",
         "TraceId"
       ],
@@ -1091,9 +1093,19 @@
       "description": "address of the signing keys"
     },
     {
+      "name": "AUTH_ROLES_CLAIM",
+      "default": "roles,realm_access.roles",
+      "description": "claims with the roles, separated by commas"
+    },
+    {
+      "name": "AUTH_SCOPES_CLAIM",
+      "default": "scope,scp",
+      "description": "claims with the scopes, separated by commas"
+    },
+    {
       "name": "AUTH_ISSUERS",
       "default": "",
-      "description": "names of several issuers; replaces the three above"
+      "description": "names of several issuers; replaces the five above"
     },
     {
       "name": "AUTH_<NAME>_ISSUER",
@@ -1108,6 +1120,16 @@
     {
       "name": "AUTH_<NAME>_JWKS_URL",
       "default": "discovered",
+      "description": "the same, for one of the named issuers"
+    },
+    {
+      "name": "AUTH_<NAME>_ROLES_CLAIM",
+      "default": "roles,realm_access.roles",
+      "description": "the same, for one of the named issuers"
+    },
+    {
+      "name": "AUTH_<NAME>_SCOPES_CLAIM",
+      "default": "scope,scp",
       "description": "the same, for one of the named issuers"
     },
     {
@@ -1222,6 +1244,13 @@
     }
   ],
   "changes": [
+    {
+      "version": "0.5",
+      "items": [
+        "`AUTH_ROLES_CLAIM` and `AUTH_SCOPES_CLAIM` name the claims with the roles and scopes, for each issuer. The defaults are the names used until now.",
+        "`Ctx.Roles` and `Ctx.Scopes`."
+      ]
+    },
     {
       "version": "0.4",
       "items": [

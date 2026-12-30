@@ -1,4 +1,4 @@
-package micro@0.4
+package micro@0.5
 
 use p21.server
 use p21.json
@@ -101,22 +101,11 @@ func contains(list: string[], name: string) : bool {
     return false
 }
 
-func add(list: *(string[]), v: json.Value) {
-    for (x in str.Split(v.Str(), " ")) { if (x != "") { (*list).push(x) } }
-    for (x in v.Items) { (*list).push(x.Str()) }
-}
-
-func (a: access) allow(issuer: string, claims: json.Value) {
-    if (len(a.issuers) > 0 and not contains(a.issuers, issuer)) { error("tokens of this issuer are not accepted here", "forbidden") }
-    scopes : string[] = []
-    add(&scopes, claims.Get("scope"))
-    add(&scopes, claims.Get("scp"))
-    for (x in a.scopes) { if (not contains(scopes, x)) { error($"the token lacks the scope %x", "forbidden") } }
+func (a: access) allow(ctx: Ctx) {
+    if (len(a.issuers) > 0 and not contains(a.issuers, ctx.Issuer)) { error("tokens of this issuer are not accepted here", "forbidden") }
+    for (x in a.scopes) { if (not contains(ctx.Scopes, x)) { error($"the token lacks the scope %x", "forbidden") } }
     if (len(a.roles) == 0) { return }
-    roles : string[] = []
-    add(&roles, claims.Get("roles"))
-    add(&roles, claims.Get("realm_access").Get("roles"))
-    for (x in a.roles) { if (contains(roles, x)) { return } }
+    for (x in a.roles) { if (contains(ctx.Roles, x)) { return } }
     error("the token lacks the role " + str.Join(a.roles, " or "), "forbidden")
 }
 
@@ -124,8 +113,8 @@ func (s: *Service) authorize(r: *Route, q: *Request) {
     if (s.auth.off or s.is_anonymous(r)) { return }
     _, err := s.authenticate(q)
     if (err != null) { error(err) }
-    _, serr := s.access.allow(q.Ctx.Issuer, q.Ctx.Claims)
+    _, serr := s.access.allow(q.Ctx)
     if (serr != null) { error(serr) }
-    _, rerr := r.access.allow(q.Ctx.Issuer, q.Ctx.Claims)
+    _, rerr := r.access.allow(q.Ctx)
     if (rerr != null) { error(rerr) }
 }

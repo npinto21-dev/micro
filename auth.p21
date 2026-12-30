@@ -1,4 +1,4 @@
-package micro@0.4
+package micro@0.5
 
 use p21.http
 use p21.json
@@ -21,6 +21,8 @@ type issuer {
     name: string
     issuer: string
     audiences: string[]
+    roles: string[]
+    scopes: string[]
     jwks: string
     keys: map[string]authKey
     at: int
@@ -34,11 +36,19 @@ type auth {
     issuers: map[string]*issuer
 }
 
+func names(list: string) : string[] {
+    r : string[] = []
+    for (x in str.Split(list, ",")) { if (str.Trim(x) != "") { r.push(str.Trim(x)) } }
+    return r
+}
+
 func new_issuer(name: string, prefix: string) : *issuer {
     a := new(issuer)
     a.name = name
     a.issuer = EnvRequired(prefix + "_ISSUER")
-    for (x in str.Split(EnvRequired(prefix + "_AUDIENCE"), ",")) { if (str.Trim(x) != "") { a.audiences.push(str.Trim(x)) } }
+    a.audiences = names(EnvRequired(prefix + "_AUDIENCE"))
+    a.roles = names(Env(prefix + "_ROLES_CLAIM", "roles,realm_access.roles"))
+    a.scopes = names(Env(prefix + "_SCOPES_CLAIM", "scope,scp"))
     a.jwks = Env(prefix + "_JWKS_URL", "")
     a.client = http.NewClient()
     a.client.TimeoutMs = 5000
@@ -155,6 +165,30 @@ func (a: *issuer) verify(token: string) : json.Value {
     return c
 }
 
+func find_claim(v: json.Value, path: string) : json.Value {
+    if (v.Has(path)) { return v.Get(path) }
+    head := ""
+    for (part in str.Split(path, ".")) {
+        head += part
+        if (v.Has(head)) {
+            found := find_claim(v.Get(head), str.Sub(path, len(head) + 1, len(path)))
+            if (found.Kind != json.NULL) { return found }
+        }
+        head += "."
+    }
+    return json.Null()
+}
+
+func read_claims(claims: json.Value, paths: string[]) : string[] {
+    r : string[] = []
+    for (path in paths) {
+        v := find_claim(claims, path)
+        for (x in str.Split(v.Str(), " ")) { if (x != "") { r.push(x) } }
+        for (x in v.Items) { if (x.Str() != "") { r.push(x.Str()) } }
+    }
+    return r
+}
+
 func (s: *Service) authenticate(q: *Request) {
     h := q.Header("authorization")
     if (not str.StartsWith(str.Lower(h), "bearer ")) { error("a bearer token is required", "unauthorized") }
@@ -170,5 +204,7 @@ func (s: *Service) authenticate(q: *Request) {
     q.Ctx.Claims = claims
     q.Ctx.Subject = claims.Get("sub").Str()
     q.Ctx.Issuer = i.name
+    q.Ctx.Roles = read_claims(claims, i.roles)
+    q.Ctx.Scopes = read_claims(claims, i.scopes)
     q.Ctx.token = h
 }
