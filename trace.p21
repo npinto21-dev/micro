@@ -7,11 +7,11 @@ use p21.time
 use p21.crypto
 use p21.encoding
 
-const kind_internal := 1
-const kind_server := 2
-const kind_client := 3
-const kind_producer := 4
-const kind_consumer := 5
+const _KIND_INTERNAL := 1
+const _KIND_SERVER := 2
+const _KIND_CLIENT := 3
+const _KIND_PRODUCER := 4
+const _KIND_CONSUMER := 5
 
 type span {
     trace: string
@@ -50,7 +50,7 @@ func parse_traceparent(h: string) : string[] {
 func (s: *Service) now() : int { return s.otel.epoch + time.MonoNs() }
 
 func (s: *Service) begin_server(c: *server.Ctx) : span {
-    sp := span{ kind: kind_server, start: s.now() }
+    sp := span{ kind: _KIND_SERVER, start: s.now() }
     up := parse_traceparent(c.Header("traceparent"))
     if (len(up) == 3) {
         sp.trace = up[0]
@@ -128,7 +128,7 @@ func (ctx: Ctx) within(sp: *span) : Ctx {
 }
 
 func (ctx: Ctx) Span(name: string, f: func(Ctx)) {
-    sp := ctx.begin(name, kind_internal)
+    sp := ctx.begin(name, _KIND_INTERNAL)
     _, err := f(ctx.within(&sp))
     if (err != null) { sp.err = err.message }
     ctx.s.end(&sp)

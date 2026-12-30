@@ -7,9 +7,9 @@ use p21.time
 use p21.async
 use p21.crypto
 
-const attempts := 3
-const break_after := 5
-const break_ms := 5000
+const _ATTEMPTS := 3
+const _BREAK_AFTER := 5
+const _BREAK_MS := 5000
 
 type target {
     base: string
@@ -78,7 +78,7 @@ func (ctx: Ctx) Send(service: string, method: string, path: string, body: json.V
         data = json.Stringify(body)#u8[]
     }
     tries := 1
-    if (method == "GET" or method == "HEAD" or method == "PUT" or method == "DELETE" or h.has("idempotency-key")) { tries = attempts }
+    if (method == "GET" or method == "HEAD" or method == "PUT" or method == "DELETE" or h.has("idempotency-key")) { tries = _ATTEMPTS }
     r := http.Response{}
     why := ""
     for (i := 0; i < tries; i++) {
@@ -89,7 +89,7 @@ func (ctx: Ctx) Send(service: string, method: string, path: string, body: json.V
         if (now < t.openUntil or t.probing) { error($"%service: circuit open", "unavailable") }
         probe := t.openUntil > 0
         t.probing = probe
-        sp := ctx.begin(method, kind_client)
+        sp := ctx.begin(method, _KIND_CLIENT)
         h["traceparent"] = traceparent(&sp)
         if (ctx.state != "") { h["tracestate"] = ctx.state }
         x, err := s.client.Do(method, t.base + path, h, data)
@@ -104,7 +104,7 @@ func (ctx: Ctx) Send(service: string, method: string, path: string, body: json.V
             if (r.Status != 429) { return r }
         } else {
             t.failures++
-            if (probe or t.failures >= break_after) { t.openUntil = time.NowMs() + break_ms }
+            if (probe or t.failures >= _BREAK_AFTER) { t.openUntil = time.NowMs() + _BREAK_MS }
         }
         if (why == "" and not retryable(r.Status)) { return r }
     }

@@ -6,7 +6,7 @@ use p21.str
 func (ctx: Ctx) DB(system: string, statement: string, f: func()) {
     s := ctx.s
     op := str.Upper(str.Split(str.Trim(statement), " ")[0])
-    sp := ctx.begin(op, kind_client)
+    sp := ctx.begin(op, _KIND_CLIENT)
     sp.attrs = attr("db.system.name", json.Str(system)) + "," + attr("db.operation.name", json.Str(op))
     _, err := f()
     if (err != null) {

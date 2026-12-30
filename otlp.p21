@@ -8,9 +8,9 @@ use p21.async
 use p21.crypto
 use p21.encoding
 
-const version := "0.5"
-const max_queue := 4096
-const max_batch := 512
+const _VERSION := "0.5"
+const _MAX_QUEUE := 4096
+const _MAX_BATCH := 512
 
 type otel {
     endpoint: string
@@ -86,7 +86,7 @@ func new_otel(name: string) : otel {
     o.client.TimeoutMs = EnvInt("OTEL_EXPORTER_OTLP_TIMEOUT", 10000)
     o.client.MaxRedirects = 0
     a := attr("service.name", json.Str(name)) + "," + attr("telemetry.sdk.language", json.Str("pinto21")) + "," +
-         attr("telemetry.sdk.name", json.Str("p21-micro")) + "," + attr("telemetry.sdk.version", json.Str(version))
+         attr("telemetry.sdk.name", json.Str("p21-micro")) + "," + attr("telemetry.sdk.version", json.Str(_VERSION))
     if (Env("SERVICE_VERSION", "") != "") { a += "," + attr("service.version", json.Str(Env("SERVICE_VERSION", ""))) }
     for (kv in str.Split(Env("OTEL_RESOURCE_ATTRIBUTES", ""), ",")) {
         eq := str.Index(kv, "=")
@@ -108,7 +108,7 @@ func (s: *Service) sample(trace: string, hasParent: bool, parentSampled: bool) :
 }
 
 func (s: *Service) export_span(sp: *span, dur: int) {
-    if (len(s.otel.spans) >= max_queue) {
+    if (len(s.otel.spans) >= _MAX_QUEUE) {
         s.otel.dropped++
         return
     }
@@ -159,18 +159,18 @@ func drop_first(list: string[], n: int) : string[] {
 func (s: *Service) send_all(metrics: bool) {
     if (s.otel.sending) { return }
     s.otel.sending = true
-    scope := "\"scope\":{\"name\":\"p21-micro\",\"version\":\"" + version + "\"},"
+    scope := "\"scope\":{\"name\":\"p21-micro\",\"version\":\"" + _VERSION + "\"},"
     res := "\"resource\":{\"attributes\":[" + s.otel.resource + "]},"
     ok := true
     while (ok and len(s.otel.spans) > 0) {
         n := len(s.otel.spans)
-        if (n > max_batch) { n = max_batch }
+        if (n > _MAX_BATCH) { n = _MAX_BATCH }
         ok = s.post("/v1/traces", "{\"resourceSpans\":[{" + res + "\"scopeSpans\":[{" + scope + "\"spans\":[" + join_first(s.otel.spans, n) + "]}]}]}")
         if (ok) { s.otel.spans = drop_first(s.otel.spans, n) }
     }
     while (ok and len(s.otel.logs) > 0) {
         n := len(s.otel.logs)
-        if (n > max_batch) { n = max_batch }
+        if (n > _MAX_BATCH) { n = _MAX_BATCH }
         ok = s.post("/v1/logs", "{\"resourceLogs\":[{" + res + "\"scopeLogs\":[{" + scope + "\"logRecords\":[" + join_first(s.otel.logs, n) + "]}]}]}")
         if (ok) { s.otel.logs = drop_first(s.otel.logs, n) }
     }

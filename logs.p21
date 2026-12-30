@@ -38,7 +38,7 @@ func (s: *Service) log(level: string, msg: string, trace: string, id: string, fi
         @"%1", json.Stringify(v)
     }
     if (not s.otel.logExport) { return }
-    if (len(s.otel.logs) >= max_queue) {
+    if (len(s.otel.logs) >= _MAX_QUEUE) {
         s.otel.dropped++
         return
     }

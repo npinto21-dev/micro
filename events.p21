@@ -61,7 +61,7 @@ func (ctx: Ctx) Event(subject: string, data: json.Value) : Event {
 func (s: *Service) Publish(e: Event) {
     if (not s.hasBroker) { error("no broker: call s.Broker first", "config") }
     ctx := s.context_of(e.Headers["traceparent"])
-    sp := ctx.begin("send " + e.Subject, kind_producer)
+    sp := ctx.begin("send " + e.Subject, _KIND_PRODUCER)
     sp.attrs = attr("messaging.operation.name", json.Str("send")) + "," + attr("messaging.destination.name", json.Str(e.Subject))
     h := e.Headers
     h["traceparent"] = traceparent(&sp)
@@ -92,7 +92,7 @@ func (s: *Service) context_of(parent: string) : Ctx {
 
 func (s: *Service) deliver(l: listener, subject: string, headers: map[string]string, data: u8[], attempt: int) : int {
     ctx := s.context_of(headers["traceparent"])
-    sp := ctx.begin("process " + l.subject, kind_consumer)
+    sp := ctx.begin("process " + l.subject, _KIND_CONSUMER)
     m := new(Message)
     *m = Message{ Ctx: ctx.within(&sp), Subject: subject, Id: headers["ce-id"], Attempt: attempt }
     if (m.Id == "") { m.Id = headers["nats-msg-id"] }

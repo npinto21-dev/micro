@@ -2,7 +2,7 @@ package micro@0.5
 
 use p21.json
 
-const max_series := 2000
+const _MAX_SERIES := 2000
 
 type series {
     name: string
@@ -19,7 +19,7 @@ bounds : f64[] = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.
 func (s: *Service) series_of(name: string, unit: string, attrs: string, histogram: bool) : *series {
     key := name + "|" + attrs
     if (s.otel.series.has(key)) { return s.otel.series[key] }
-    if (len(s.otel.series) >= max_series) { return null }
+    if (len(s.otel.series) >= _MAX_SERIES) { return null }
     m := new(series)
     m.name = name
     m.unit = unit

@@ -9,8 +9,8 @@ use p21.str
 use p21.time
 use p21.async
 
-const refresh_ms := 600000
-const min_refresh_ms := 10000
+const _REFRESH_MS := 600000
+const _MIN_REFRESH_MS := 10000
 
 type authKey {
     key: crypto.PublicKey
@@ -130,7 +130,7 @@ func (a: *issuer) load_keys() {
 func (a: *issuer) key_of(kid: string) : authKey {
     now := time.NowMs()
     known := a.keys.has(kid)
-    if ((not known or now - a.at > refresh_ms) and (a.tried == 0 or now - a.tried > min_refresh_ms) and not a.busy) {
+    if ((not known or now - a.at > _REFRESH_MS) and (a.tried == 0 or now - a.tried > _MIN_REFRESH_MS) and not a.busy) {
         a.busy = true
         a.tried = now
         problem := async.Protect(func() {
