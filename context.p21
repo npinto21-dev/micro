@@ -1,9 +1,9 @@
-package micro@0.5
+package micro@0.6
 
 use p21.server
 use p21.json
 use p21.meta
-use p21.web
+use p21.validate
 
 type Ctx {
     s: *Service
@@ -33,7 +33,7 @@ func (r: *Request) Text(status: int, text: string) { r.HTTP.Text(status, text) }
 func (r: *Request) NoContent() { r.HTTP.Text(204, "") }
 
 func (r: *Request) Body(d: meta.Decl) : json.Value {
-    b := web.Bind(r.HTTP, d)
+    b := validate.Bind(r.HTTP, d)
     if (b.Ok()) { return b.Value }
     r.HTTP.Values["invalid"] = json.Stringify(b.Problem().Get("errors"))
     error("the request body is not valid", "invalid")

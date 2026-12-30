@@ -52,7 +52,7 @@ The running service. Register routes, message handlers and jobs on it, then
 call `Run`.
 
 - `Name` — the service name.
-- `App` — the `p21.web` application underneath, for what the framework does not cover, such as static files or an extra middleware. Routes added directly to `App` have no authentication, deadline or load limit.
+- `Server` — the `p21.server` HTTP server underneath, for what the framework does not cover, such as static files or an extra middleware. Routes added directly to `Server` have no authentication, deadline or load limit.
 
 ## Service.Run
 

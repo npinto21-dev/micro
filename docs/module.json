@@ -2,7 +2,7 @@
   "schema": 1,
   "module": {
     "name": "micro",
-    "version": "0.5",
+    "version": "0.6",
     "imports": [
       "p21.server",
       "p21.net",
@@ -17,11 +17,11 @@
       "p21.async",
       "p21.os",
       "p21.meta",
-      "p21.web",
+      "p21.validate",
       "p21.io",
       "p21.env"
     ],
-    "interface": "1aebad00a5134341"
+    "interface": "85c59e79e9417f7d"
   },
   "topics": [
     {
@@ -43,7 +43,7 @@
         },
         {
           "title": "Service",
-          "body": "The running service. Register routes, message handlers and jobs on it, then\ncall `Run`.\n\n- `Name` — the service name.\n- `App` — the `p21.web` application underneath, for what the framework does not cover, such as static files or an extra middleware. Routes added directly to `App` have no authentication, deadline or load limit.",
+          "body": "The running service. Register routes, message handlers and jobs on it, then\ncall `Run`.\n\n- `Name` — the service name.\n- `Server` — the `p21.server` HTTP server underneath, for what the framework does not cover, such as static files or an extra middleware. Routes added directly to `Server` have no authentication, deadline or load limit.",
           "symbols": [
             "Service"
           ]
@@ -527,10 +527,10 @@
     {
       "name": "Service",
       "kind": "type",
-      "signature": "type Service {\n    Name: string\n    App: web.App\n}",
+      "signature": "type Service {\n    Name: string\n    Server: server.Server\n}",
       "members": [
         "Name",
-        "App"
+        "Server"
       ],
       "topic": "index"
     },
@@ -1254,6 +1254,12 @@
     }
   ],
   "changes": [
+    {
+      "version": "0.6",
+      "items": [
+        "`Service.App` is now `Service.Server`, the HTTP server itself: `s.App.Static(...)` becomes `s.Server.Static(...)`. The framework no longer uses `p21.web`."
+      ]
+    },
     {
       "version": "0.5",
       "items": [

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6
+
+- `Service.App` is now `Service.Server`, the HTTP server itself: `s.App.Static(...)` becomes
+  `s.Server.Static(...)`. The framework no longer uses `p21.web`.
+
 ## 0.5
 
 - `AUTH_ROLES_CLAIM` and `AUTH_SCOPES_CLAIM` name the claims with the roles and

@@ -1,4 +1,4 @@
-package micro@0.5
+package micro@0.6
 
 use p21.server
 use p21.json
@@ -28,7 +28,7 @@ func (s: *Service) Handle(method: string, path: string, h: func(*Request)) : *Ro
     r.Method = method
     r.Path = path
     s.routes.push(r)
-    s.App.Srv.Handle(method, path, func(c: *server.Ctx) { s.serve(r, c, h) })
+    s.Server.Handle(method, path, func(c: *server.Ctx) { s.serve(r, c, h) })
     return r
 }
 

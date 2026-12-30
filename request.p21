@@ -1,4 +1,4 @@
-package micro@0.5
+package micro@0.6
 
 use p21.server
 use p21.json

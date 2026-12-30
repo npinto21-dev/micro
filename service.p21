@@ -1,6 +1,5 @@
-package micro@0.5
+package micro@0.6
 
-use p21.web
 use p21.server
 use p21.http
 use p21.json
@@ -11,7 +10,7 @@ use p21.time
 
 type Service {
     Name: string
-    App: web.App
+    Server: server.Server
     checks: (func() : bool)[]
     auth: auth
     credentials: credentials
@@ -38,10 +37,10 @@ func New(name: string) : *Service {
     if (io.Exists(".env")) { env.Load(".env") }
     s := new(Service)
     s.Name = Env("OTEL_SERVICE_NAME", name)
-    s.App = web.New()
-    s.App.Srv.MaxBody = EnvInt("MAX_BODY", 1048576)
-    s.App.Srv.Workers = EnvInt("WORKERS", 1)
-    s.App.Srv.IdleTimeoutMs = EnvInt("IDLE_TIMEOUT_MS", 60000)
+    s.Server = server.New()
+    s.Server.MaxBody = EnvInt("MAX_BODY", 1048576)
+    s.Server.Workers = EnvInt("WORKERS", 1)
+    s.Server.IdleTimeoutMs = EnvInt("IDLE_TIMEOUT_MS", 60000)
     s.timeoutMs = EnvInt("REQUEST_TIMEOUT_MS", 15000)
     s.maxInflight = EnvInt("MAX_INFLIGHT", 1000)
     s.rate = EnvInt("RATE_LIMIT", 0)
@@ -50,10 +49,10 @@ func New(name: string) : *Service {
     s.auth = new_auth()
     s.credentials = new_credentials()
     s.client = new_client()
-    s.App.Srv.Log = func(msg: string) { s.log("ERROR", msg, "", "", json.Null()) }
-    s.App.Use(func(c: *server.Ctx, next: func()) { s.observe(c, next) })
-    s.App.Get("/livez", func(c: *server.Ctx) { c.Text(200, "ok\n") })
-    s.App.Get("/readyz", func(c: *server.Ctx) { s.readyz(c) })
+    s.Server.Log = func(msg: string) { s.log("ERROR", msg, "", "", json.Null()) }
+    s.Server.Use(func(c: *server.Ctx, next: func()) { s.observe(c, next) })
+    s.Server.Get("/livez", func(c: *server.Ctx) { c.Text(200, "ok\n") })
+    s.Server.Get("/readyz", func(c: *server.Ctx) { s.readyz(c) })
     return s
 }
 
@@ -77,27 +76,27 @@ func (s: *Service) Run() {
     drain := EnvInt("DRAIN_MS", 5000)
     cert := Env("TLS_CERT", "")
     if (cert != "") {
-        _, err := s.App.ListenTLS(host, port, cert, EnvRequired("TLS_KEY"))
+        _, err := s.Server.ListenTLS(host, port, cert, EnvRequired("TLS_KEY"))
         if (err != null) { error(err) }
         ca := Env("TLS_CLIENT_CA", "")
-        if (ca != "") { s.App.Srv.RequireClientCert(ca) }
+        if (ca != "") { s.Server.RequireClientCert(ca) }
     } else {
-        _, err := s.App.Listen(host, port)
+        _, err := s.Server.Listen(host, port)
         if (err != null) { error(err) }
     }
-    s.App.Srv.BeforeStop = func() {
+    s.Server.BeforeStop = func() {
         s.stopping = true
         async.Sleep(drain)
         s.stop_background()
         s.flush()
     }
-    if (s.App.Srv.Workers <= 1) { s.start_export() }
+    if (s.Server.Workers <= 1) { s.start_export() }
     _, berr := s.start_background()
     if (berr != null) { error(berr) }
     s.Info($"listening on %host:%port", json.Null())
     s.log_access()
     if (s.auth.off) { s.Warn("authentication is off (AUTH=off)", json.Null()) }
-    s.App.Run()
+    s.Server.Run()
     s.Info("stopped", json.Null())
     s.stop_export()
     s.client.CloseIdle()

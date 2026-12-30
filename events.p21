@@ -1,4 +1,4 @@
-package micro@0.5
+package micro@0.6
 
 use p21.json
 use p21.str
@@ -139,7 +139,7 @@ func (s: *Service) Every(ms: int, name: string, f: func(Ctx)) { s.jobs.push(job{
 
 func (s: *Service) start_background() {
     if (len(s.listeners) == 0 and len(s.jobs) == 0) { return }
-    if (s.App.Srv.Workers > 1) { error("messages and periodic jobs need WORKERS=1 (use more replicas instead)", "config") }
+    if (s.Server.Workers > 1) { error("messages and periodic jobs need WORKERS=1 (use more replicas instead)", "config") }
     if (len(s.listeners) > 0 and not s.hasBroker) { error("s.On needs s.Broker", "config") }
     for (x in s.listeners) {
         l := x
