@@ -346,12 +346,12 @@
       "sections": [
         {
           "title": "",
-          "body": "The framework has no database. Use any client, keep it in one place, and wrap each\noperation in `ctx.DB` so that it appears in traces and metrics.",
+          "body": "The framework has no database. Use any client, such as the packages `pg` (PostgreSQL)\nand `sqlite`, keep it in one place, and wrap each\noperation in `ctx.DB` so that it appears in traces and metrics.",
           "symbols": []
         },
         {
           "title": "Ctx.DB",
-          "body": "Runs a function and measures it as a database operation. An error raised by the\nfunction reaches the caller with the same kind.\n\n- `system` — the OpenTelemetry name of the database: `postgresql`, `mysql`, `sqlite`, `redis`.\n- `statement` — the statement, recorded in the trace. Use placeholders, never values.\n- `f` — the function that does the work.\n\n```p21\nuse p21.db\nuse p21.pg\nuse p21@npinto21-dev/micro@v0\n\nconst FIND := \"SELECT product FROM orders WHERE id = $1\"\n\nfunc product(ctx: micro.Ctx, pool: *pg.Pool, id: int) : string {\n    found := db.Result{}\n    _, err := ctx.DB(\"postgresql\", FIND, func() {\n        x, e := pool.Query(FIND, [db.Int(id)])\n        if (e != null) { error(e) }\n        found = x\n    })\n    if (err != null) { error(err) }\n    if (len(found.Rows) == 0) { error(\"no such order\", \"notfound\") }\n    return found.Rows[0][0].Str()\n}\n\nfunc main() {\n    s := micro.New(\"orders\")\n    pool := pg.NewPool(micro.EnvRequired(\"DATABASE_URL\"), 10)\n    s.Get(\"/orders/:id/product\", func(r: *micro.Request) {\n        name, err := product(r.Ctx, &pool, 1)\n        if (err != null) { error(err) }\n        r.Text(200, name)\n    })\n    s.Run()\n}\n```",
+          "body": "Runs a function and measures it as a database operation. An error raised by the\nfunction reaches the caller with the same kind.\n\n- `system` — the OpenTelemetry name of the database: `postgresql`, `mysql`, `sqlite`, `redis`.\n- `statement` — the statement, recorded in the trace. Use placeholders, never values.\n- `f` — the function that does the work.\n\n```p21\nuse p21.db\nuse p21@npinto21-dev/pg@v0\nuse p21@npinto21-dev/micro@v0\n\nconst FIND := \"SELECT product FROM orders WHERE id = $1\"\n\nfunc product(ctx: micro.Ctx, pool: *pg.Pool, id: int) : string {\n    found := db.Result{}\n    _, err := ctx.DB(\"postgresql\", FIND, func() {\n        x, e := pool.Query(FIND, [db.Int(id)])\n        if (e != null) { error(e) }\n        found = x\n    })\n    if (err != null) { error(err) }\n    if (len(found.Rows) == 0) { error(\"no such order\", \"notfound\") }\n    return found.Rows[0][0].Str()\n}\n\nfunc main() {\n    s := micro.New(\"orders\")\n    pool := pg.NewPool(micro.EnvRequired(\"DATABASE_URL\"), 10)\n    s.Get(\"/orders/:id/product\", func(r: *micro.Request) {\n        name, err := product(r.Ctx, &pool, 1)\n        if (err != null) { error(err) }\n        r.Text(200, name)\n    })\n    s.Run()\n}\n```",
           "symbols": [
             "Ctx.DB"
           ]
@@ -1261,7 +1261,8 @@
         "`AUTH_SUBJECT_CLAIM` names the claim with the user identifier in `Ctx.Subject`.",
         "`Ctx.Roles` and `Ctx.Scopes`.",
         "0.5.1: works with Pinto21 1.0.1, where a package owns its variables.",
-        "0.5.2: the telemetry reports the right version of the framework."
+        "0.5.2: the telemetry reports the right version of the framework.",
+        "0.5.3: the documentation uses the external package `pg`; no change in the code."
       ]
     },
     {

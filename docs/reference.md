@@ -823,7 +823,8 @@ if (err != null) { error(err) }
 
 ## Databases
 
-The framework has no database. Use any client, keep it in one place, and wrap each
+The framework has no database. Use any client, such as the packages `pg` (PostgreSQL)
+and `sqlite`, keep it in one place, and wrap each
 operation in `ctx.DB` so that it appears in traces and metrics.
 
 ### Ctx.DB
@@ -841,7 +842,7 @@ function reaches the caller with the same kind.
 
 ```p21
 use p21.db
-use p21.pg
+use p21@npinto21-dev/pg@v0
 use p21@npinto21-dev/micro@v0
 
 const FIND := "SELECT product FROM orders WHERE id = $1"
