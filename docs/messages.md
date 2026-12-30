@@ -11,8 +11,8 @@ them.
 
 ```p21
 use p21.json
-use p21@OWNER/micro@v0
-use p21@OWNER/nats@v0
+use p21@npinto21-dev/micro@v0
+use p21@npinto21-dev/nats@v0
 
 func paid(m: *micro.Message) {
     m.Ctx.Info("payment received", m.Data)

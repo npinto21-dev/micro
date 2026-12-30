@@ -17,7 +17,7 @@ function reaches the caller with the same kind.
 ```p21
 use p21.db
 use p21.pg
-use p21@OWNER/micro@v0
+use p21@npinto21-dev/micro@v0
 
 const FIND := "SELECT product FROM orders WHERE id = $1"
 

@@ -7,11 +7,11 @@ route already comes with authentication, a deadline, load limits, standard
 error responses, traces, metrics and logs.
 
 Add the import, then run `p21c mod tidy .` to download the package and pin its
-version in `p21.lock`. `OWNER` is the GitHub account that hosts it.
+version in `p21.lock`.
 
 ```p21
 use p21.json
-use p21@OWNER/micro@v0
+use p21@npinto21-dev/micro@v0
 
 func main() {
     s := micro.New("hello")

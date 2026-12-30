@@ -94,7 +94,7 @@ type itself, not those of nested types.
 
 ```p21
 use p21.json
-use p21@OWNER/micro@v0
+use p21@npinto21-dev/micro@v0
 
 type NewOrder {
     Product: string @require @max(80) @serialize("product")

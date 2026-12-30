@@ -5,7 +5,7 @@ errors, service calls, messages and OpenTelemetry.
 
 ```p21
 use p21.json
-use p21@OWNER/micro@v0
+use p21@npinto21-dev/micro@v0
 
 func main() {
     s := micro.New("hello")
@@ -14,8 +14,7 @@ func main() {
 }
 ```
 
-`OWNER` is the GitHub account that hosts this repository. `p21c mod tidy .`
-downloads the package and pins its version.
+`p21c mod tidy .` downloads the package and pins its version.
 
 - [Getting started](docs/index.md)
 - [Full reference](docs/reference.md)
