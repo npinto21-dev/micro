@@ -348,6 +348,21 @@ AUTH_SCOPES_CLAIM=permissions
 The code does not change: `.Role("admin")` checks the values found there, and the
 handler reads them in `ctx.Roles` and `ctx.Scopes`.
 
+**Another user identifier.** `ctx.Subject` is the `sub` claim. When the issuer
+identifies users by another claim, name it:
+
+```sh
+AUTH_SUBJECT_CLAIM=oid
+```
+
+A token without that claim gets 401, so that users without an identifier are never
+taken for one another. Choose a claim that never changes and is never reused, not
+an email. Services that call each other need the same setting, because each one
+reads the token for itself. Changing it later changes the identifier of every
+user, including the ones already saved in your data.
+
+To read any other claim, see [`Ctx`](calls.md).
+
 **Development without tokens**: `AUTH=off`. Every route is open and the service
 logs a warning.
 
@@ -526,7 +541,7 @@ type Ctx {
 
 A value: copy it freely and use it from several tasks.
 
-- `Subject` — the `sub` of the token, or `""` without a user.
+- `Subject` — the identifier of the user: the `sub` of the token, or the claim in `AUTH_SUBJECT_CLAIM`. It is `""` without a user.
 - `Issuer` — the name of the issuer that authenticated the user.
 - `Roles` — the roles of the token, read from the claims set for its issuer.
 - `Scopes` — the scopes of the token, read the same way.
@@ -538,6 +553,20 @@ owner := ctx.Issuer + "/" + ctx.Subject
 email := ctx.Claims.Get("email").Str()
 @"%owner %email"
 ```
+
+`Claims` has everything the issuer put in the token, under the name the issuer
+uses. A claim inside another is read one level at a time. A missing claim gives
+`""`, not an error, so check it before using it to decide access:
+
+```p21
+tenant := ctx.Claims.Get("https://shop.example.com/tenant").Str()
+city := ctx.Claims.Get("address").Get("locality").Str()
+if (tenant == "") { error("the token has no tenant", "forbidden") }
+@"%tenant %city"
+```
+
+Do not use an email or a user name to decide who owns something. Both can change
+or pass to another person. Use `Issuer` and `Subject`.
 
 ### Ctx.Call
 
@@ -1022,12 +1051,14 @@ read when the service starts.
 | `AUTH_JWKS_URL` | discovered | address of the signing keys |
 | `AUTH_ROLES_CLAIM` | `roles,realm_access.roles` | claims with the roles, separated by commas |
 | `AUTH_SCOPES_CLAIM` | `scope,scp` | claims with the scopes, separated by commas |
-| `AUTH_ISSUERS` | | names of several issuers; replaces the five above |
+| `AUTH_SUBJECT_CLAIM` | `sub` | claim with the user identifier |
+| `AUTH_ISSUERS` | | names of several issuers; replaces the six above |
 | `AUTH_<NAME>_ISSUER` | | the same, for one of the named issuers |
 | `AUTH_<NAME>_AUDIENCE` | | the same, for one of the named issuers |
 | `AUTH_<NAME>_JWKS_URL` | discovered | the same, for one of the named issuers |
 | `AUTH_<NAME>_ROLES_CLAIM` | `roles,realm_access.roles` | the same, for one of the named issuers |
 | `AUTH_<NAME>_SCOPES_CLAIM` | `scope,scp` | the same, for one of the named issuers |
+| `AUTH_<NAME>_SUBJECT_CLAIM` | `sub` | the same, for one of the named issuers |
 
 **Calls and messages**
 

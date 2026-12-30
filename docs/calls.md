@@ -29,7 +29,7 @@ ones, so a caller cannot borrow the permissions of the service.
 
 A value: copy it freely and use it from several tasks.
 
-- `Subject` — the `sub` of the token, or `""` without a user.
+- `Subject` — the identifier of the user: the `sub` of the token, or the claim in `AUTH_SUBJECT_CLAIM`. It is `""` without a user.
 - `Issuer` — the name of the issuer that authenticated the user.
 - `Roles` — the roles of the token, read from the claims set for its issuer.
 - `Scopes` — the scopes of the token, read the same way.
@@ -41,6 +41,20 @@ owner := ctx.Issuer + "/" + ctx.Subject
 email := ctx.Claims.Get("email").Str()
 @"%owner %email"
 ```
+
+`Claims` has everything the issuer put in the token, under the name the issuer
+uses. A claim inside another is read one level at a time. A missing claim gives
+`""`, not an error, so check it before using it to decide access:
+
+```p21
+tenant := ctx.Claims.Get("https://shop.example.com/tenant").Str()
+city := ctx.Claims.Get("address").Get("locality").Str()
+if (tenant == "") { error("the token has no tenant", "forbidden") }
+@"%tenant %city"
+```
+
+Do not use an email or a user name to decide who owns something. Both can change
+or pass to another person. Use `Issuer` and `Subject`.
 
 ## Ctx.Call
 

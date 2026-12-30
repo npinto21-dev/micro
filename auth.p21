@@ -21,6 +21,7 @@ type issuer {
     name: string
     issuer: string
     audiences: string[]
+    subject: string
     roles: string[]
     scopes: string[]
     jwks: string
@@ -47,6 +48,7 @@ func new_issuer(name: string, prefix: string) : *issuer {
     a.name = name
     a.issuer = EnvRequired(prefix + "_ISSUER")
     a.audiences = names(EnvRequired(prefix + "_AUDIENCE"))
+    a.subject = Env(prefix + "_SUBJECT_CLAIM", "sub")
     a.roles = names(Env(prefix + "_ROLES_CLAIM", "roles,realm_access.roles"))
     a.scopes = names(Env(prefix + "_SCOPES_CLAIM", "scope,scp"))
     a.jwks = Env(prefix + "_JWKS_URL", "")
@@ -189,6 +191,14 @@ func read_claims(claims: json.Value, paths: string[]) : string[] {
     return r
 }
 
+func (a: *issuer) subject_of(claims: json.Value) : string {
+    v := find_claim(claims, a.subject)
+    id := v.Str()
+    if (v.Kind == json.NUMBER) { id = json.Stringify(v) }
+    if (id == "" and a.subject != "sub") { error("the token has no " + a.subject, "unauthorized") }
+    return id
+}
+
 func (s: *Service) authenticate(q: *Request) {
     h := q.Header("authorization")
     if (not str.StartsWith(str.Lower(h), "bearer ")) { error("a bearer token is required", "unauthorized") }
@@ -202,7 +212,9 @@ func (s: *Service) authenticate(q: *Request) {
     claims, err := i.verify(token)
     if (err != null) { error(err) }
     q.Ctx.Claims = claims
-    q.Ctx.Subject = claims.Get("sub").Str()
+    subject, serr := i.subject_of(claims)
+    if (serr != null) { error(serr) }
+    q.Ctx.Subject = subject
     q.Ctx.Issuer = i.name
     q.Ctx.Roles = read_claims(claims, i.roles)
     q.Ctx.Scopes = read_claims(claims, i.scopes)

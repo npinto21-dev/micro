@@ -33,12 +33,14 @@ read when the service starts.
 | `AUTH_JWKS_URL` | discovered | address of the signing keys |
 | `AUTH_ROLES_CLAIM` | `roles,realm_access.roles` | claims with the roles, separated by commas |
 | `AUTH_SCOPES_CLAIM` | `scope,scp` | claims with the scopes, separated by commas |
-| `AUTH_ISSUERS` | | names of several issuers; replaces the five above |
+| `AUTH_SUBJECT_CLAIM` | `sub` | claim with the user identifier |
+| `AUTH_ISSUERS` | | names of several issuers; replaces the six above |
 | `AUTH_<NAME>_ISSUER` | | the same, for one of the named issuers |
 | `AUTH_<NAME>_AUDIENCE` | | the same, for one of the named issuers |
 | `AUTH_<NAME>_JWKS_URL` | discovered | the same, for one of the named issuers |
 | `AUTH_<NAME>_ROLES_CLAIM` | `roles,realm_access.roles` | the same, for one of the named issuers |
 | `AUTH_<NAME>_SCOPES_CLAIM` | `scope,scp` | the same, for one of the named issuers |
+| `AUTH_<NAME>_SUBJECT_CLAIM` | `sub` | the same, for one of the named issuers |
 
 **Calls and messages**
 

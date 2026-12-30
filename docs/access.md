@@ -70,6 +70,21 @@ AUTH_SCOPES_CLAIM=permissions
 The code does not change: `.Role("admin")` checks the values found there, and the
 handler reads them in `ctx.Roles` and `ctx.Scopes`.
 
+**Another user identifier.** `ctx.Subject` is the `sub` claim. When the issuer
+identifies users by another claim, name it:
+
+```sh
+AUTH_SUBJECT_CLAIM=oid
+```
+
+A token without that claim gets 401, so that users without an identifier are never
+taken for one another. Choose a claim that never changes and is never reused, not
+an email. Services that call each other need the same setting, because each one
+reads the token for itself. Changing it later changes the identifier of every
+user, including the ones already saved in your data.
+
+To read any other claim, see [`Ctx`](calls.md).
+
 **Development without tokens**: `AUTH=off`. Every route is open and the service
 logs a warning.
 
