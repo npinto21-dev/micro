@@ -92,6 +92,73 @@ Rules that depend on data, such as "only the owner sees this order", belong in
 the business code. Compare both `ctx.Issuer` and `ctx.Subject`, because a
 subject is only unique within its issuer.
 
+## Testing with tokens
+
+To try a protected route you need an issuer. This small program is one, for tests only: it gives
+anyone the token they ask for. The examples of this chapter use it.
+
+```p21
+// issuer.p21
+use p21.bytes
+use p21.crypto
+use p21.encoding
+use p21.io
+use p21.json
+use p21.jwt
+use p21.os
+use p21.server
+use p21.str
+use p21.time
+
+port := os.Getenv("PORT")
+address := "http://localhost:" + port
+private_key := crypto.ParsePrivateKey(io.ReadFile("key.pem"))
+
+func public_key() : json.Value {
+    lines := io.ReadLines("public.pem")
+    der := encoding.FromBase64(lines[1] + lines[2])
+    x := len(der) - 64
+    k := json.Parse('{"kty": "EC", "crv": "P-256"}')
+    k.Set("x", json.Str(encoding.Base64URL(bytes.Slice(der, x, x + 32))))
+    k.Set("y", json.Str(encoding.Base64URL(bytes.Slice(der, x + 32, x + 64))))
+    return k
+}
+
+srv := server.New()
+srv.Get("/.well-known/openid-configuration", func(c: *server.Ctx) {
+    v := json.Object()
+    v.Set("issuer", json.Str(address))
+    v.Set("jwks_uri", json.Str(address + "/keys"))
+    c.JSON(200, v)
+})
+srv.Get("/keys", func(c: *server.Ctx) {
+    keys := json.Array()
+    keys.Push(public_key())
+    v := json.Object()
+    v.Set("keys", keys)
+    c.JSON(200, v)
+})
+srv.Get("/token", func(c: *server.Ctx) {
+    claims := json.Object()
+    for (name, value in c.Query) { claims.Set(name, json.Str(value)) }
+    claims.Set("iss", json.Str(address))
+    claims.Set("aud", json.Str("shop"))
+    claims.Set("exp", json.Int(time.NowMs() / 1000 + 3600))
+    c.Text(200, jwt.SignKey(claims, "ES256", private_key))
+})
+srv.Listen("127.0.0.1", str.ToInt(port))
+srv.Run()
+```
+
+It needs a key, created once:
+
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+```
+
+Each parameter of `/token` becomes a claim: `/token?sub=brigitte&scope=orders:write`.
+
 ## Route
 
 A registered route, returned by `Get`, `Post` and the others. The rules return
@@ -100,13 +167,74 @@ the route again, so they can be chained.
 - `Method` — the HTTP method.
 - `Path` — the path as registered.
 
+### Example: Writing the list of routes
+
+Keep the value to use it later, or to add rules one at a time.
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func hello(r: *micro.Request) { r.Text(200, "hello") }
+
+func main() {
+    s := micro.New("hello")
+    s.Anonymous()
+    routes := [s.Get("/hello", hello), s.Post("/hello", hello)]
+    s.Get("/help", func(r: *micro.Request) {
+        text := ""
+        for (route in routes) { text += $"%route.Method %route.Path\n" }
+        r.Text(200, text)
+    })
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s localhost:8080/help
+```
+
+```output
+GET /hello
+POST /hello
+```
+
 ## Route.Anonymous
 
 Opens the route to callers without a token, even when the service has rules.
 Combining it with another rule on the same route stops the service at start-up.
 
+### Example: A public page in a protected service
+
+The catalogue is open. The orders need a token, and without one the answer is 401.
+`issuer.p21` is in [Testing with tokens](#testing-with-tokens).
+
 ```p21
-s.Get("/catalog", find).Anonymous()
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("shop")
+    s.Get("/catalog", func(r: *micro.Request) { r.Text(200, "pen, ink") }).Anonymous()
+    s.Get("/orders", func(r: *micro.Request) { r.Text(200, "the orders of " + r.Ctx.Subject) })
+    s.Run()
+}
+```
+
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+PORT=8081 p21c run issuer.p21 &
+AUTH_ISSUER=http://localhost:8081 AUTH_AUDIENCE=shop p21c run main.p21 &
+curl -s -w ' %{http_code}\n' localhost:8080/catalog
+curl -s -w '%{http_code}\n' -o /dev/null localhost:8080/orders
+TOKEN=$(curl -s 'localhost:8081/token?sub=brigitte')
+curl -s -w ' %{http_code}\n' -H "authorization: Bearer $TOKEN" localhost:8080/orders
+```
+
+```output
+pen, ink 200
+401
+the orders of brigitte 200
 ```
 
 ## Route.Scope
@@ -115,11 +243,77 @@ Requires a scope. Repeat it to require several.
 
 - `name` — the scope.
 
+### Example: Reading is not writing
+
+The first token can only read, so creating an order gives 403.
+`issuer.p21` is in [Testing with tokens](#testing-with-tokens).
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    s.Get("/orders", func(r: *micro.Request) { r.Text(200, "the orders") }).Scope("orders:read")
+    s.Post("/orders", func(r: *micro.Request) { r.Text(201, "created") }).Scope("orders:write")
+    s.Run()
+}
+```
+
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+PORT=8081 p21c run issuer.p21 &
+AUTH_ISSUER=http://localhost:8081 AUTH_AUDIENCE=shop p21c run main.p21 &
+READER=$(curl -s 'localhost:8081/token?sub=nuno&scope=orders:read')
+WRITER=$(curl -s 'localhost:8081/token?sub=brigitte&scope=orders:read+orders:write')
+curl -s -w ' %{http_code}\n' -H "authorization: Bearer $READER" localhost:8080/orders
+curl -s -w '%{http_code}\n' -o /dev/null -X POST -H "authorization: Bearer $READER" localhost:8080/orders
+curl -s -w ' %{http_code}\n' -X POST -H "authorization: Bearer $WRITER" localhost:8080/orders
+```
+
+```output
+the orders 200
+403
+created 201
+```
+
 ## Route.Role
 
 Requires a role. Repeat it to accept any one of several.
 
 - `name` — the role.
+
+### Example: Two roles that can do the same
+
+An administrator or a manager can remove an order; a clerk cannot.
+`issuer.p21` is in [Testing with tokens](#testing-with-tokens).
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    s.Delete("/orders/:id", func(r: *micro.Request) { r.NoContent() }).Role("admin").Role("manager")
+    s.Run()
+}
+```
+
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+PORT=8081 p21c run issuer.p21 &
+AUTH_ISSUER=http://localhost:8081 AUTH_AUDIENCE=shop p21c run main.p21 &
+for role in admin manager clerk; do
+    TOKEN=$(curl -s "localhost:8081/token?sub=nuno&roles=$role")
+    curl -s -w "$role %{http_code}\n" -o /dev/null -X DELETE -H "authorization: Bearer $TOKEN" localhost:8080/orders/1
+done
+```
+
+```output
+admin 204
+manager 204
+clerk 403
+```
 
 ## Route.Issuer
 
@@ -127,8 +321,38 @@ Accepts only tokens from one configured issuer. Repeat it to accept several.
 
 - `name` — the name used in `AUTH_ISSUERS`, or `default` with a single issuer.
 
+### Example: Only the staff can remove
+
+Both tokens say `admin`, but one of them comes from the partners.
+`issuer.p21` is in [Testing with tokens](#testing-with-tokens).
+
 ```p21
-s.Delete("/orders/:id", remove).Role("admin").Issuer("staff")
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    s.Delete("/orders/:id", func(r: *micro.Request) { r.NoContent() }).Role("admin").Issuer("staff")
+    s.Run()
+}
+```
+
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+PORT=8081 p21c run issuer.p21 &
+PORT=8082 p21c run issuer.p21 &
+export AUTH_ISSUERS=staff,partners AUTH_STAFF_AUDIENCE=shop AUTH_PARTNERS_AUDIENCE=shop
+export AUTH_STAFF_ISSUER=http://localhost:8081 AUTH_PARTNERS_ISSUER=http://localhost:8082
+p21c run main.p21 &
+STAFF=$(curl -s 'localhost:8081/token?sub=nuno&roles=admin')
+PARTNER=$(curl -s 'localhost:8082/token?sub=paulo&roles=admin')
+curl -s -w '%{http_code}\n' -o /dev/null -X DELETE -H "authorization: Bearer $STAFF" localhost:8080/orders/1
+curl -s -w '%{http_code}\n' -o /dev/null -X DELETE -H "authorization: Bearer $PARTNER" localhost:8080/orders/1
+```
+
+```output
+204
+403
 ```
 
 ## Service.Scope, Service.Role, Service.Issuer
@@ -137,15 +361,72 @@ The same rules, for every route that is not anonymous.
 
 - `name` — the scope, role or issuer.
 
+### Example: A rule for the whole service, and one more
+
+Reading needs `orders`. Creating needs `orders` and also `orders:write`.
+`issuer.p21` is in [Testing with tokens](#testing-with-tokens).
+
 ```p21
-s.Scope("orders")
-s.Get("/orders/:id", find)
-s.Post("/orders", create).Scope("orders:write")
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    s.Scope("orders")
+    s.Get("/orders", func(r: *micro.Request) { r.Text(200, "the orders") })
+    s.Post("/orders", func(r: *micro.Request) { r.Text(201, "created") }).Scope("orders:write")
+    s.Run()
+}
 ```
 
-Here the first route needs `orders`; the second needs `orders` and
-`orders:write`.
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+PORT=8081 p21c run issuer.p21 &
+AUTH_ISSUER=http://localhost:8081 AUTH_AUDIENCE=shop p21c run main.p21 &
+ONE=$(curl -s 'localhost:8081/token?sub=nuno&scope=orders')
+BOTH=$(curl -s 'localhost:8081/token?sub=nuno&scope=orders+orders:write')
+curl -s -w ' %{http_code}\n' -H "authorization: Bearer $ONE" localhost:8080/orders
+curl -s -w '%{http_code}\n' -o /dev/null -X POST -H "authorization: Bearer $ONE" localhost:8080/orders
+curl -s -w ' %{http_code}\n' -X POST -H "authorization: Bearer $BOTH" localhost:8080/orders
+```
+
+```output
+the orders 200
+403
+created 201
+```
 
 ## Service.Anonymous
 
 Opens the whole service, except the routes that have a rule of their own.
+
+### Example: A public service with one closed door
+
+The rule of the route is stronger than the one of the service.
+`issuer.p21` is in [Testing with tokens](#testing-with-tokens).
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("catalog")
+    s.Anonymous()
+    s.Get("/products", func(r: *micro.Request) { r.Text(200, "pen, ink") })
+    s.Post("/products", func(r: *micro.Request) { r.Text(201, "created") }).Role("admin")
+    s.Run()
+}
+```
+
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+PORT=8081 p21c run issuer.p21 &
+AUTH_ISSUER=http://localhost:8081 AUTH_AUDIENCE=shop p21c run main.p21 &
+curl -s -w ' %{http_code}\n' localhost:8080/products
+curl -s -w '%{http_code}\n' -o /dev/null -X POST localhost:8080/products
+```
+
+```output
+pen, ink 200
+401
+```

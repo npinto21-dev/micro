@@ -40,14 +40,22 @@ func main() {
 ```
 
 ```sh
-p21c mod tidy .
-OTEL_SDK_DISABLED=true p21c run main.p21
-curl localhost:8080/hello/brigitte
+export OTEL_SDK_DISABLED=true
+p21c run main.p21 &
+curl -s -w '\n' localhost:8080/hello/Brigitte
+```
+
+```output
+"hello Brigitte"
 ```
 
 `OTEL_SDK_DISABLED=true` is for a machine without an OpenTelemetry Collector.
 Without `.Anonymous()` the route needs a valid token: see
 [Access control](access.md).
+
+The examples of this documentation are complete. To try one, save it as `main.p21` in an empty folder and run
+`p21c mod tidy .` once, and `export OTEL_SDK_DISABLED=true` in each terminal. Then run the commands below it. A line that ends in `&` leaves the program running: wait for it to start before the next line, and
+stop it with `kill %1`.
 
 ### New
 
@@ -61,10 +69,30 @@ error of kind `config`, instead of failing on the first request.
 
 - `name` — the service name in traces, metrics, logs and message groups. `OTEL_SERVICE_NAME` replaces it.
 
+#### Example: Two services in the same computer
+
+The name says who is speaking in the logs. `PORT` chooses the port, so that both can run.
+
 ```p21
-orders := micro.New("orders")
-orders.Get("/orders/:id", find)
-orders.Run()
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New(micro.Env("NAME", "orders"))
+    s.Get("/", func(r: *micro.Request) { r.Text(200, "I am " + s.Name) }).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+NAME=customers PORT=8081 p21c run main.p21 &
+curl -s -w '\n' localhost:8080/
+curl -s -w '\n' localhost:8081/
+```
+
+```output
+I am orders
+I am customers
 ```
 
 ### Service
@@ -82,6 +110,31 @@ call `Run`.
 - `Name` — the service name.
 - `Server` — the `p21.server` HTTP server underneath, for what the framework does not cover, such as static files or an extra middleware. Routes added directly to `Server` have no authentication, deadline or load limit.
 
+#### Example: Serving a folder of files
+
+The routes of `Server` are outside the rules of the framework: anyone can read these files.
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("shop")
+    s.Server.Static("/public", "public")
+    s.Run()
+}
+```
+
+```sh
+mkdir public
+echo "open from 9 to 18" > public/hours.txt
+p21c run main.p21 &
+curl -s localhost:8080/public/hours.txt
+```
+
+```output
+open from 9 to 18
+```
+
 ### Service.Run
 
 ```p21
@@ -92,6 +145,38 @@ Listens and serves until SIGTERM or SIGINT, then stops without dropping
 requests. See [Running in production](operations.md) for the sequence. It fails
 with an error of kind `config` when the access rules contradict each other, or
 when a route needs a token and no issuer is configured.
+
+#### Example: Stopping without losing a request
+
+The request takes one second. The service is told to stop in the middle, and still answers.
+
+```p21
+use p21.async
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("reports")
+    s.Get("/report", func(r: *micro.Request) {
+        async.Sleep(1000)
+        r.Text(200, "the report")
+    }).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+DRAIN_MS=0 p21c run main.p21 &
+SERVICE=$!
+curl -s -w ' %{http_code}\n' localhost:8080/report > answer.txt &
+sleep 0.3
+kill -TERM $SERVICE
+sleep 1.5
+cat answer.txt
+```
+
+```output
+the report 200
+```
 
 ## Routes and requests
 
@@ -118,10 +203,88 @@ rules or an audit to it.
 - `path` — the path, such as `/orders/:id`.
 - `h` — the handler. It runs in its own task and is cancelled after `REQUEST_TIMEOUT_MS`.
 
+#### Example: A small list, with every method
+
+The data is kept in memory, to try it without a database. `Anonymous` opens the service, so no token is needed.
+
 ```p21
-s.Get("/orders/:id", find)
-s.Post("/orders", create).Scope("orders:write")
-s.Delete("/orders/:id", remove).Role("admin")
+use p21.json
+use p21@npinto21-dev/micro@v0
+
+type Item {
+    Name: string @require
+    Price: int @min(1)
+}
+
+items : map[string]Item = {}
+
+func read(r: *micro.Request) : Item {
+    body, err := r.Body(metaof(Item))
+    if (err != null) { error(err) }
+    return fromObject(Item, body)
+}
+
+func save(r: *micro.Request) {
+    item, err := read(r)
+    if (err != null) { error(err) }
+    items[r.Param("id")] = item
+    r.JSON(200, item.toObject())
+}
+
+func find(r: *micro.Request) {
+    if (not items.has(r.Param("id"))) { error("no such item", "notfound") }
+    r.JSON(200, items[r.Param("id")].toObject())
+}
+
+func add(r: *micro.Request) {
+    item, err := read(r)
+    if (err != null) { error(err) }
+    id := $"%1", len(items) + 1
+    items[id] = item
+    r.Text(201, id)
+}
+
+func raise(r: *micro.Request) {
+    if (not items.has(r.Param("id"))) { error("no such item", "notfound") }
+    items[r.Param("id")].Price += 1
+    r.JSON(200, items[r.Param("id")].toObject())
+}
+
+func remove(r: *micro.Request) {
+    items.delete(r.Param("id"))
+    r.NoContent()
+}
+
+func main() {
+    s := micro.New("items")
+    s.Anonymous()
+    s.Post("/items", add)
+    s.Get("/items/:id", find)
+    s.Put("/items/:id", save)
+    s.Patch("/items/:id/price", raise)
+    s.Delete("/items/:id", remove)
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+call() { curl -s -w ' %{http_code}\n' "$@"; }
+call localhost:8080/items --json '{"Name": "pen", "Price": 2}'
+call localhost:8080/items/1
+call -X PUT localhost:8080/items/1 --json '{"Name": "ink", "Price": 5}'
+call -X PATCH localhost:8080/items/1/price
+call -X DELETE localhost:8080/items/1
+call localhost:8080/items/1
+```
+
+```output
+1 201
+{"Name":"pen","Price":2} 200
+{"Name":"ink","Price":5} 200
+{"Name":"ink","Price":6} 200
+ 204
+{"type":"about:blank","title":"Not Found","status":404,"detail":"no such item","traceId":"..."} 404
 ```
 
 ### Service.Handle
@@ -136,11 +299,30 @@ The same for any method.
 - `path` — the path.
 - `h` — the handler.
 
+#### Example: Answering OPTIONS
+
+There is no function for this method, so its name is given.
+
 ```p21
-s.Handle("OPTIONS", "/orders", func(r: *micro.Request) {
-    r.HTTP.SetHeader("allow", "GET, POST, OPTIONS")
-    r.NoContent()
-}).Anonymous()
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    s.Handle("OPTIONS", "/orders", func(r: *micro.Request) {
+        r.HTTP.SetHeader("allow", "GET, POST, OPTIONS")
+        r.NoContent()
+    }).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s -i -X OPTIONS localhost:8080/orders | tr -d '\r' | grep -i '^allow'
+```
+
+```output
+allow: GET, POST, OPTIONS
 ```
 
 ### Request
@@ -158,6 +340,39 @@ the request, to the rest of the program.
 - `Ctx` — who is asking and in which trace. See [Context and calls](calls.md).
 - `HTTP` — the `p21.server` context, for cookies, response headers and streaming.
 
+#### Example: Remembering a visitor with a cookie
+
+`HTTP` gives access to cookies and response headers.
+
+```p21
+use p21.server
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("shop")
+    s.Get("/", func(r: *micro.Request) {
+        if (r.HTTP.Cookie("seen") != "") {
+            r.Text(200, "welcome back")
+            return
+        }
+        r.HTTP.SetCookie(server.Cookie{ Name: "seen", Value: "yes", HttpOnly: true })
+        r.Text(200, "welcome")
+    }).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w '\n' -c cookies.txt localhost:8080/
+curl -s -w '\n' -b cookies.txt localhost:8080/
+```
+
+```output
+welcome
+welcome back
+```
+
 ### Request.Param
 
 ```p21
@@ -168,10 +383,36 @@ Returns a path parameter, or `""` when the path has no such parameter.
 
 - `name` — the name without the `:`.
 
+#### Example: An identifier that must be a number
+
+What comes in the path is text. A wrong one is a mistake of the caller: 400.
+
 ```p21
-id, err := str.ToInt(r.Param("id"))
-if (err != null) { error("the id must be a number", "badrequest") }
-@id
+use p21.str
+use p21@npinto21-dev/micro@v0
+
+func find(r: *micro.Request) {
+    id, err := str.ToInt(r.Param("id"))
+    if (err != null) { error("the id must be a number", "badrequest") }
+    r.Text(200, $"order number %id")
+}
+
+func main() {
+    s := micro.New("orders")
+    s.Get("/orders/:id", find).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w ' %{http_code}\n' localhost:8080/orders/7
+curl -s -w ' %{http_code}\n' localhost:8080/orders/seven
+```
+
+```output
+order number 7 200
+{"type":"about:blank","title":"Bad Request","status":400,"detail":"the id must be a number","traceId":"..."} 400
 ```
 
 ### Request.Query
@@ -184,8 +425,39 @@ Returns a query string parameter, or `""` when it is missing.
 
 - `name` — the parameter name.
 
+#### Example: A search with an optional page
+
+Decide what to do when a parameter is missing: refuse, or use a normal value.
+
 ```p21
-if (r.Query("status") == "") { error("status is required", "badrequest") }
+use p21@npinto21-dev/micro@v0
+
+func search(r: *micro.Request) {
+    status := r.Query("status")
+    page := r.Query("page")
+    if (status == "") { error("status is required", "badrequest") }
+    if (page == "") { page = "1" }
+    r.Text(200, $"%status orders, page %page")
+}
+
+func main() {
+    s := micro.New("orders")
+    s.Get("/orders", search).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w ' %{http_code}\n' 'localhost:8080/orders?status=paid&page=2'
+curl -s -w ' %{http_code}\n' 'localhost:8080/orders?status=paid'
+curl -s -w ' %{http_code}\n' 'localhost:8080/orders'
+```
+
+```output
+paid orders, page 2 200
+paid orders, page 1 200
+{"type":"about:blank","title":"Bad Request","status":400,"detail":"status is required","traceId":"..."} 400
 ```
 
 ### Request.Header
@@ -197,6 +469,40 @@ func (*Request) Header(name: string) : string
 Returns a request header, or `""` when it is missing.
 
 - `name` — the header name, in any case.
+
+#### Example: Answering in the language of the caller
+
+The name can be written in uppercase or lowercase.
+
+```p21
+use p21.str
+use p21@npinto21-dev/micro@v0
+
+func greet(r: *micro.Request) {
+    if (str.StartsWith(r.Header("Accept-Language"), "pt")) {
+        r.Text(200, "bom dia")
+        return
+    }
+    r.Text(200, "good morning")
+}
+
+func main() {
+    s := micro.New("hello")
+    s.Get("/", greet).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w '\n' localhost:8080/
+curl -s -w '\n' -H 'accept-language: pt-PT' localhost:8080/
+```
+
+```output
+good morning
+bom dia
+```
 
 ### Request.Body
 
@@ -220,6 +526,10 @@ field. Turn the returned value into the type with `fromObject`.
 An empty optional field only fails `@require`. The rules cover the fields of the
 type itself, not those of nested types.
 
+#### Example: Refusing an order with mistakes
+
+The caller receives one message for each field that is wrong.
+
 ```p21
 use p21.json
 use p21@npinto21-dev/micro@v0
@@ -238,9 +548,20 @@ func create(r: *micro.Request) {
 
 func main() {
     s := micro.New("orders")
-    s.Post("/orders", create).Scope("orders:write")
+    s.Post("/orders", create).Anonymous()
     s.Run()
 }
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w ' %{http_code}\n' localhost:8080/orders --json '{"product": "pen", "quantity": 2}'
+curl -s -w ' %{http_code}\n' localhost:8080/orders --json '{"product": "", "quantity": 500}'
+```
+
+```output
+{"product":"pen","quantity":2} 201
+{"type":"about:blank","title":"Unprocessable Content","status":422,"detail":"the request body is not valid","errors":{"product":"product is required","quantity":"quantity must be between 1 and 100"},"traceId":"..."} 422
 ```
 
 ### Request.JSON
@@ -255,9 +576,44 @@ new internal field never leaks to callers.
 - `status` — the HTTP status.
 - `v` — the value, usually `x.toObject()`.
 
+#### Example: Not showing an internal field
+
+`Cost` stays inside the service, because the answer has a type of its own.
+
 ```p21
-order := Order{ Id: 1, Product: "pen" }
-r.JSON(200, order.toObject())
+use p21.json
+use p21@npinto21-dev/micro@v0
+
+type Product {
+    Name: string
+    Price: int
+    Cost: int
+}
+
+type ProductView {
+    Name: string @serialize("name")
+    Price: int @serialize("price")
+}
+
+func find(r: *micro.Request) {
+    pen := Product{ Name: "pen", Price: 3, Cost: 1 }
+    r.JSON(200, ProductView{ Name: pen.Name, Price: pen.Price }.toObject())
+}
+
+func main() {
+    s := micro.New("products")
+    s.Get("/products/1", find).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w '\n' localhost:8080/products/1
+```
+
+```output
+{"name":"pen","price":3}
 ```
 
 ### Request.Text
@@ -271,6 +627,31 @@ Answers with plain text.
 - `status` — the HTTP status.
 - `text` — the body.
 
+#### Example: A list that opens in a spreadsheet
+
+Set the type before the answer to change `text/plain`.
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    s.Get("/orders.csv", func(r: *micro.Request) { r.Text(200, "id,product\n1,pen\n2,ink\n") }).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s localhost:8080/orders.csv
+```
+
+```output
+id,product
+1,pen
+2,ink
+```
+
 ### Request.NoContent
 
 ```p21
@@ -278,6 +659,29 @@ func (*Request) NoContent()
 ```
 
 Answers 204 with no body.
+
+#### Example: Confirming that something was removed
+
+The code 204 says that it was done and that there is nothing to read.
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    s.Delete("/orders/:id", func(r: *micro.Request) { r.NoContent() }).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w '%{http_code}\n' -X DELETE localhost:8080/orders/1
+```
+
+```output
+204
+```
 
 ## Access control
 
@@ -371,6 +775,73 @@ Rules that depend on data, such as "only the owner sees this order", belong in
 the business code. Compare both `ctx.Issuer` and `ctx.Subject`, because a
 subject is only unique within its issuer.
 
+### Testing with tokens
+
+To try a protected route you need an issuer. This small program is one, for tests only: it gives
+anyone the token they ask for. The examples of this chapter use it.
+
+```p21
+// issuer.p21
+use p21.bytes
+use p21.crypto
+use p21.encoding
+use p21.io
+use p21.json
+use p21.jwt
+use p21.os
+use p21.server
+use p21.str
+use p21.time
+
+port := os.Getenv("PORT")
+address := "http://localhost:" + port
+private_key := crypto.ParsePrivateKey(io.ReadFile("key.pem"))
+
+func public_key() : json.Value {
+    lines := io.ReadLines("public.pem")
+    der := encoding.FromBase64(lines[1] + lines[2])
+    x := len(der) - 64
+    k := json.Parse('{"kty": "EC", "crv": "P-256"}')
+    k.Set("x", json.Str(encoding.Base64URL(bytes.Slice(der, x, x + 32))))
+    k.Set("y", json.Str(encoding.Base64URL(bytes.Slice(der, x + 32, x + 64))))
+    return k
+}
+
+srv := server.New()
+srv.Get("/.well-known/openid-configuration", func(c: *server.Ctx) {
+    v := json.Object()
+    v.Set("issuer", json.Str(address))
+    v.Set("jwks_uri", json.Str(address + "/keys"))
+    c.JSON(200, v)
+})
+srv.Get("/keys", func(c: *server.Ctx) {
+    keys := json.Array()
+    keys.Push(public_key())
+    v := json.Object()
+    v.Set("keys", keys)
+    c.JSON(200, v)
+})
+srv.Get("/token", func(c: *server.Ctx) {
+    claims := json.Object()
+    for (name, value in c.Query) { claims.Set(name, json.Str(value)) }
+    claims.Set("iss", json.Str(address))
+    claims.Set("aud", json.Str("shop"))
+    claims.Set("exp", json.Int(time.NowMs() / 1000 + 3600))
+    c.Text(200, jwt.SignKey(claims, "ES256", private_key))
+})
+srv.Listen("127.0.0.1", str.ToInt(port))
+srv.Run()
+```
+
+It needs a key, created once:
+
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+```
+
+Each parameter of `/token` becomes a claim: `/token?sub=brigitte&scope=orders:write`.
+
 ### Route
 
 ```p21
@@ -386,6 +857,38 @@ the route again, so they can be chained.
 - `Method` — the HTTP method.
 - `Path` — the path as registered.
 
+#### Example: Writing the list of routes
+
+Keep the value to use it later, or to add rules one at a time.
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func hello(r: *micro.Request) { r.Text(200, "hello") }
+
+func main() {
+    s := micro.New("hello")
+    s.Anonymous()
+    routes := [s.Get("/hello", hello), s.Post("/hello", hello)]
+    s.Get("/help", func(r: *micro.Request) {
+        text := ""
+        for (route in routes) { text += $"%route.Method %route.Path\n" }
+        r.Text(200, text)
+    })
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s localhost:8080/help
+```
+
+```output
+GET /hello
+POST /hello
+```
+
 ### Route.Anonymous
 
 ```p21
@@ -395,8 +898,37 @@ func (*Route) Anonymous() : *Route
 Opens the route to callers without a token, even when the service has rules.
 Combining it with another rule on the same route stops the service at start-up.
 
+#### Example: A public page in a protected service
+
+The catalogue is open. The orders need a token, and without one the answer is 401.
+`issuer.p21` is in [Testing with tokens](#testing-with-tokens).
+
 ```p21
-s.Get("/catalog", find).Anonymous()
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("shop")
+    s.Get("/catalog", func(r: *micro.Request) { r.Text(200, "pen, ink") }).Anonymous()
+    s.Get("/orders", func(r: *micro.Request) { r.Text(200, "the orders of " + r.Ctx.Subject) })
+    s.Run()
+}
+```
+
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+PORT=8081 p21c run issuer.p21 &
+AUTH_ISSUER=http://localhost:8081 AUTH_AUDIENCE=shop p21c run main.p21 &
+curl -s -w ' %{http_code}\n' localhost:8080/catalog
+curl -s -w '%{http_code}\n' -o /dev/null localhost:8080/orders
+TOKEN=$(curl -s 'localhost:8081/token?sub=brigitte')
+curl -s -w ' %{http_code}\n' -H "authorization: Bearer $TOKEN" localhost:8080/orders
+```
+
+```output
+pen, ink 200
+401
+the orders of brigitte 200
 ```
 
 ### Route.Scope
@@ -409,6 +941,40 @@ Requires a scope. Repeat it to require several.
 
 - `name` — the scope.
 
+#### Example: Reading is not writing
+
+The first token can only read, so creating an order gives 403.
+`issuer.p21` is in [Testing with tokens](#testing-with-tokens).
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    s.Get("/orders", func(r: *micro.Request) { r.Text(200, "the orders") }).Scope("orders:read")
+    s.Post("/orders", func(r: *micro.Request) { r.Text(201, "created") }).Scope("orders:write")
+    s.Run()
+}
+```
+
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+PORT=8081 p21c run issuer.p21 &
+AUTH_ISSUER=http://localhost:8081 AUTH_AUDIENCE=shop p21c run main.p21 &
+READER=$(curl -s 'localhost:8081/token?sub=nuno&scope=orders:read')
+WRITER=$(curl -s 'localhost:8081/token?sub=brigitte&scope=orders:read+orders:write')
+curl -s -w ' %{http_code}\n' -H "authorization: Bearer $READER" localhost:8080/orders
+curl -s -w '%{http_code}\n' -o /dev/null -X POST -H "authorization: Bearer $READER" localhost:8080/orders
+curl -s -w ' %{http_code}\n' -X POST -H "authorization: Bearer $WRITER" localhost:8080/orders
+```
+
+```output
+the orders 200
+403
+created 201
+```
+
 ### Route.Role
 
 ```p21
@@ -418,6 +984,38 @@ func (*Route) Role(name: string) : *Route
 Requires a role. Repeat it to accept any one of several.
 
 - `name` — the role.
+
+#### Example: Two roles that can do the same
+
+An administrator or a manager can remove an order; a clerk cannot.
+`issuer.p21` is in [Testing with tokens](#testing-with-tokens).
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    s.Delete("/orders/:id", func(r: *micro.Request) { r.NoContent() }).Role("admin").Role("manager")
+    s.Run()
+}
+```
+
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+PORT=8081 p21c run issuer.p21 &
+AUTH_ISSUER=http://localhost:8081 AUTH_AUDIENCE=shop p21c run main.p21 &
+for role in admin manager clerk; do
+    TOKEN=$(curl -s "localhost:8081/token?sub=nuno&roles=$role")
+    curl -s -w "$role %{http_code}\n" -o /dev/null -X DELETE -H "authorization: Bearer $TOKEN" localhost:8080/orders/1
+done
+```
+
+```output
+admin 204
+manager 204
+clerk 403
+```
 
 ### Route.Issuer
 
@@ -429,8 +1027,38 @@ Accepts only tokens from one configured issuer. Repeat it to accept several.
 
 - `name` — the name used in `AUTH_ISSUERS`, or `default` with a single issuer.
 
+#### Example: Only the staff can remove
+
+Both tokens say `admin`, but one of them comes from the partners.
+`issuer.p21` is in [Testing with tokens](#testing-with-tokens).
+
 ```p21
-s.Delete("/orders/:id", remove).Role("admin").Issuer("staff")
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    s.Delete("/orders/:id", func(r: *micro.Request) { r.NoContent() }).Role("admin").Issuer("staff")
+    s.Run()
+}
+```
+
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+PORT=8081 p21c run issuer.p21 &
+PORT=8082 p21c run issuer.p21 &
+export AUTH_ISSUERS=staff,partners AUTH_STAFF_AUDIENCE=shop AUTH_PARTNERS_AUDIENCE=shop
+export AUTH_STAFF_ISSUER=http://localhost:8081 AUTH_PARTNERS_ISSUER=http://localhost:8082
+p21c run main.p21 &
+STAFF=$(curl -s 'localhost:8081/token?sub=nuno&roles=admin')
+PARTNER=$(curl -s 'localhost:8082/token?sub=paulo&roles=admin')
+curl -s -w '%{http_code}\n' -o /dev/null -X DELETE -H "authorization: Bearer $STAFF" localhost:8080/orders/1
+curl -s -w '%{http_code}\n' -o /dev/null -X DELETE -H "authorization: Bearer $PARTNER" localhost:8080/orders/1
+```
+
+```output
+204
+403
 ```
 
 ### Service.Scope, Service.Role, Service.Issuer
@@ -445,14 +1073,40 @@ The same rules, for every route that is not anonymous.
 
 - `name` — the scope, role or issuer.
 
+#### Example: A rule for the whole service, and one more
+
+Reading needs `orders`. Creating needs `orders` and also `orders:write`.
+`issuer.p21` is in [Testing with tokens](#testing-with-tokens).
+
 ```p21
-s.Scope("orders")
-s.Get("/orders/:id", find)
-s.Post("/orders", create).Scope("orders:write")
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    s.Scope("orders")
+    s.Get("/orders", func(r: *micro.Request) { r.Text(200, "the orders") })
+    s.Post("/orders", func(r: *micro.Request) { r.Text(201, "created") }).Scope("orders:write")
+    s.Run()
+}
 ```
 
-Here the first route needs `orders`; the second needs `orders` and
-`orders:write`.
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+PORT=8081 p21c run issuer.p21 &
+AUTH_ISSUER=http://localhost:8081 AUTH_AUDIENCE=shop p21c run main.p21 &
+ONE=$(curl -s 'localhost:8081/token?sub=nuno&scope=orders')
+BOTH=$(curl -s 'localhost:8081/token?sub=nuno&scope=orders+orders:write')
+curl -s -w ' %{http_code}\n' -H "authorization: Bearer $ONE" localhost:8080/orders
+curl -s -w '%{http_code}\n' -o /dev/null -X POST -H "authorization: Bearer $ONE" localhost:8080/orders
+curl -s -w ' %{http_code}\n' -X POST -H "authorization: Bearer $BOTH" localhost:8080/orders
+```
+
+```output
+the orders 200
+403
+created 201
+```
 
 ### Service.Anonymous
 
@@ -462,14 +1116,41 @@ func (*Service) Anonymous()
 
 Opens the whole service, except the routes that have a rule of their own.
 
+#### Example: A public service with one closed door
+
+The rule of the route is stronger than the one of the service.
+`issuer.p21` is in [Testing with tokens](#testing-with-tokens).
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("catalog")
+    s.Anonymous()
+    s.Get("/products", func(r: *micro.Request) { r.Text(200, "pen, ink") })
+    s.Post("/products", func(r: *micro.Request) { r.Text(201, "created") }).Role("admin")
+    s.Run()
+}
+```
+
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+PORT=8081 p21c run issuer.p21 &
+AUTH_ISSUER=http://localhost:8081 AUTH_AUDIENCE=shop p21c run main.p21 &
+curl -s -w ' %{http_code}\n' localhost:8080/products
+curl -s -w '%{http_code}\n' -o /dev/null -X POST localhost:8080/products
+```
+
+```output
+pen, ink 200
+401
+```
+
 ## Audit
 
 An audit answers who did what, when, and with what result. Name the action on the
 route, and every call is recorded, also the refused and the failed ones.
-
-```p21
-s.Delete("/orders/:id", remove).Role("admin").Audit("order.delete")
-```
 
 Each record is a log with the text `audit`, linked to the trace, with these fields:
 
@@ -508,6 +1189,38 @@ Records every call to the route. It fails at start-up without a name.
 
 - `action` — the name of the action, such as `order.delete`. Keep it stable: searches depend on it.
 
+#### Example: Seeing who removed an order
+
+The first call is allowed and the second refused. Both are recorded.
+`issuer.p21` is in [Testing with tokens](access.md#testing-with-tokens).
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    s.Delete("/orders/:id", func(r: *micro.Request) { r.NoContent() }).Role("admin").Audit("order.delete")
+    s.Run()
+}
+```
+
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+PORT=8081 p21c run issuer.p21 &
+AUTH_ISSUER=http://localhost:8081 AUTH_AUDIENCE=shop p21c run main.p21 > service.log 2>&1 &
+ADMIN=$(curl -s 'localhost:8081/token?sub=brigitte&roles=admin')
+CLERK=$(curl -s 'localhost:8081/token?sub=nuno&roles=clerk')
+curl -s -o /dev/null -X DELETE -H "authorization: Bearer $ADMIN" localhost:8080/orders/1
+curl -s -o /dev/null -X DELETE -H "authorization: Bearer $CLERK" localhost:8080/orders/1
+grep -oE '"audit.action".*"audit.issuer":"[a-z]*"' service.log
+```
+
+```output
+"audit.action":"order.delete","audit.outcome":"success","user.id":"brigitte","audit.issuer":"default"
+"audit.action":"order.delete","audit.outcome":"denied","user.id":"nuno","audit.issuer":"default"
+```
+
 ### Request.Audit
 
 ```p21
@@ -520,8 +1233,32 @@ created. It has no effect in a route without `Route.Audit`, and does not replace
 - `name` — the name of the field.
 - `value` — the value. Never secrets, and personal data only when the audit requires it.
 
+#### Example: Recording which order was created
+
+The path is the same for all of them, so the record needs the identifier.
+
 ```p21
-r.Audit("order.id", json.Int(id))
+use p21.json
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    s.Post("/orders", func(r: *micro.Request) {
+        r.Audit("order.id", json.Int(42))
+        r.Text(201, "created")
+    }).Anonymous().Audit("order.create")
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 > service.log 2>&1 &
+curl -s -o /dev/null -X POST localhost:8080/orders
+grep -oE '"order.id".*"audit.outcome":"[a-z]*"' service.log
+```
+
+```output
+"order.id":42,"audit.action":"order.create","audit.outcome":"success"
 ```
 
 ## Errors
@@ -542,10 +1279,6 @@ status, and the answer is `application/problem+json` (RFC 9457).
 | `timeout` | 504 |
 | any other, or a panic | 500 |
 
-```p21
-if (id == 0) { error("no such order", "notfound") }
-```
-
 ```json
 {"type":"about:blank","title":"Not Found","status":404,"detail":"no such order","traceId":"4bf92f35..."}
 ```
@@ -558,10 +1291,78 @@ A panic ends that request with a 500 and the service keeps running.
 In Pinto21 the direct caller must handle an error, or it becomes a panic. Pass it
 on to keep its kind:
 
+#### Example: One route for each kind of mistake
+
+The caller knows what went wrong, except when the fault is in the service.
+
 ```p21
-v, err := ctx.Call("customers", "GET", "/customers/1", json.Null())
-if (err != null) { error(err) }
-r.JSON(200, v)
+use p21@npinto21-dev/micro@v0
+
+func find(r: *micro.Request) {
+    switch (r.Param("id")) {
+        case "1" { r.Text(200, "a pen") }
+        case "2" { error("the disk is full", "io") }
+        else { error("no such order", "notfound") }
+    }
+}
+
+func main() {
+    s := micro.New("orders")
+    s.Get("/orders/:id", find).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+for id in 1 2 3; do curl -s -w ' %{http_code}\n' localhost:8080/orders/$id; done
+```
+
+```output
+a pen 200
+{"type":"about:blank","title":"Internal Server Error","status":500,"traceId":"..."} 500
+{"type":"about:blank","title":"Not Found","status":404,"detail":"no such order","traceId":"..."} 404
+```
+
+#### Example: Passing an error on
+
+In Pinto21 the direct caller must handle an error, or it becomes a panic. Pass it
+on to keep its kind.
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func price(product: string) : int {
+    if (product != "pen") { error("we do not sell " + product, "notfound") }
+    return 3
+}
+
+func total(product: string, quantity: int) : int {
+    each, err := price(product)
+    if (err != null) { error(err) }
+    return each * quantity
+}
+
+func main() {
+    s := micro.New("orders")
+    s.Get("/total/:product", func(r: *micro.Request) {
+        sum, err := total(r.Param("product"), 2)
+        if (err != null) { error(err) }
+        r.Text(200, $"%sum")
+    }).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w ' %{http_code}\n' localhost:8080/total/pen
+curl -s -w ' %{http_code}\n' localhost:8080/total/car
+```
+
+```output
+6 200
+{"type":"about:blank","title":"Not Found","status":404,"detail":"we do not sell car","traceId":"..."} 404
 ```
 
 ## Context and calls
@@ -611,25 +1412,46 @@ A value: copy it freely and use it from several tasks.
 - `Claims` — all the claims of the token.
 - `TraceId` — the trace identifier.
 
-```p21
-owner := ctx.Issuer + "/" + ctx.Subject
-email := ctx.Claims.Get("email").Str()
-@"%owner %email"
-```
-
 `Claims` has everything the issuer put in the token, under the name the issuer
 uses. A claim inside another is read one level at a time. A missing claim gives
 `""`, not an error, so check it before using it to decide access:
 
-```p21
-tenant := ctx.Claims.Get("https://shop.example.com/tenant").Str()
-city := ctx.Claims.Get("address").Get("locality").Str()
-if (tenant == "") { error("the token has no tenant", "forbidden") }
-@"%tenant %city"
-```
-
 Do not use an email or a user name to decide who owns something. Both can change
 or pass to another person. Use `Issuer` and `Subject`.
+
+#### Example: Who is calling
+
+A field that is not in the token gives an empty text.
+`issuer.p21` is in [Testing with tokens](access.md#testing-with-tokens).
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func describe(ctx: micro.Ctx) : string {
+    email := ctx.Claims.Get("email").Str()
+    phone := ctx.Claims.Get("phone").Str()
+    return $"%ctx.Issuer/%ctx.Subject, roles %ctx.Roles, email [%email], phone [%phone]"
+}
+
+func main() {
+    s := micro.New("profile")
+    s.Get("/me", func(r: *micro.Request) { r.Text(200, describe(r.Ctx)) })
+    s.Run()
+}
+```
+
+```sh
+openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+openssl pkey -in key.pem -pubout -out public.pem
+PORT=8081 p21c run issuer.p21 &
+AUTH_ISSUER=http://localhost:8081 AUTH_AUDIENCE=shop p21c run main.p21 &
+TOKEN=$(curl -s 'localhost:8081/token?sub=u-17&roles=admin&email=brigitte@example.com')
+curl -s -w '\n' -H "authorization: Bearer $TOKEN" localhost:8080/me
+```
+
+```output
+default/u-17, roles ["admin"], email [brigitte@example.com], phone []
+```
 
 ### Ctx.Call
 
@@ -647,13 +1469,51 @@ and the rest `unavailable`.
 - `path` — the path, starting with `/`.
 - `body` — the JSON body, or `json.Null()`.
 
+#### Example: Two services, one asking the other
+
+The same program is started twice. The first finds the second by `CUSTOMERS_URL`. The error of the
+second reaches the caller with a message that makes sense to them.
+
 ```p21
-v, err := ctx.Call("customers", "GET", $"/customers/%id", json.Null())
-if (err != null) {
-    if (err.kind == "notfound") { error("the customer does not exist", "invalid") }
-    error(err)
+use p21.json
+use p21@npinto21-dev/micro@v0
+
+func customer(r: *micro.Request) {
+    if (r.Param("id") != "1") { error("no such customer", "notfound") }
+    v := json.Object()
+    v.Set("name", json.Str("Brigitte"))
+    r.JSON(200, v)
 }
-@v.Get("name").Str()
+
+func order(r: *micro.Request) {
+    id := r.Param("customer")
+    v, err := r.Ctx.Call("customers", "GET", $"/customers/%id", json.Null())
+    if (err != null) {
+        if (err.kind == "notfound") { error("the customer does not exist", "invalid") }
+        error(err)
+    }
+    r.Text(200, "an order of " + v.Get("name").Str())
+}
+
+func main() {
+    s := micro.New(micro.Env("NAME", "orders"))
+    s.Anonymous()
+    s.Get("/customers/:id", customer)
+    s.Get("/orders/:customer", order)
+    s.Run()
+}
+```
+
+```sh
+NAME=customers PORT=8081 p21c run main.p21 &
+CUSTOMERS_URL=http://localhost:8081 p21c run main.p21 &
+curl -s -w ' %{http_code}\n' localhost:8080/orders/1
+curl -s -w ' %{http_code}\n' localhost:8080/orders/9
+```
+
+```output
+an order of Brigitte 200
+{"type":"about:blank","title":"Unprocessable Content","status":422,"detail":"the customer does not exist","traceId":"..."} 422
 ```
 
 ### Ctx.Send
@@ -672,12 +1532,55 @@ or to make a POST safe to retry.
 - `body` — the JSON body, or `json.Null()`.
 - `headers` — extra headers. An `authorization` here replaces the caller's token.
 
+#### Example: Paying only once
+
+The key says that it is always the same payment, so it is safe to try again after a failure. A refusal
+is an answer like any other: look at `Status`.
+
 ```p21
-body := json.Object()
-body.Set("amount", json.Int(10))
-res, err := ctx.Send("payments", "POST", "/charges", body, {"idempotency-key": $"order-%id"})
-if (err != null) { error(err) }
-if (res.Status == 402) { error("the payment was refused", "conflict") }
+use p21.json
+use p21@npinto21-dev/micro@v0
+
+func charge(r: *micro.Request) {
+    body := json.Object()
+    body.Set("amount", json.Int(r.HTTP.BodyJSON().Get("amount").Int()))
+    if (body.Get("amount").Int() > 100) {
+        r.Text(402, "not enough money")
+        return
+    }
+    r.Text(201, "paid, with the key " + r.Header("idempotency-key"))
+}
+
+func pay(r: *micro.Request) {
+    id := r.Param("id")
+    amount := json.Parse(r.Query("amount"))
+    body := json.Object()
+    body.Set("amount", amount)
+    res, err := r.Ctx.Send("payments", "POST", "/charges", body, {"idempotency-key": "order-" + id})
+    if (err != null) { error(err) }
+    if (res.Status == 402) { error("the payment was refused", "conflict") }
+    r.Text(200, res.Body#string)
+}
+
+func main() {
+    s := micro.New(micro.Env("NAME", "orders"))
+    s.Anonymous()
+    s.Post("/charges", charge)
+    s.Post("/orders/:id/pay", pay)
+    s.Run()
+}
+```
+
+```sh
+NAME=payments PORT=8081 p21c run main.p21 &
+PAYMENTS_URL=http://localhost:8081 p21c run main.p21 &
+curl -s -w ' %{http_code}\n' -X POST 'localhost:8080/orders/7/pay?amount=10'
+curl -s -w ' %{http_code}\n' -X POST 'localhost:8080/orders/7/pay?amount=500'
+```
+
+```output
+paid, with the key order-7 200
+{"type":"about:blank","title":"Conflict","status":409,"detail":"the payment was refused","traceId":"..."} 409
 ```
 
 ## Messages
@@ -688,26 +1591,6 @@ no broker in particular: it accepts any value with the `Broker` methods, and the
 
 Messages are CloudEvents with a JSON body, and carry the trace of whoever created
 them.
-
-```p21
-use p21.json
-use p21@npinto21-dev/micro@v0
-use p21@npinto21-dev/nats@v0
-
-func paid(m: *micro.Message) {
-    m.Ctx.Info("payment received", m.Data)
-}
-
-func main() {
-    s := micro.New("orders")
-    bus := nats.Connect(micro.EnvRequired("NATS_URL"))
-    bus.Stream("ORDERS", ["orders.>"])
-    bus.Stream("PAYMENTS", ["payments.>"])
-    s.Broker(bus)
-    s.On("payments.received", 8, paid)
-    s.Run()
-}
-```
 
 **Delivery is at least once.** The same message can arrive twice. Save `m.Id` in
 the same transaction as the change, and skip a message already saved.
@@ -740,6 +1623,55 @@ does not affect `/readyz`: requests can still be served.
 
 - `b` — a connected broker.
 
+#### Example: A broker for tests, without a server
+
+It delivers each message at once, inside the program. In production, give `Broker` the connection
+of the `nats` package.
+
+```p21
+use p21.json
+use p21@npinto21-dev/micro@v0
+
+type Local {
+    handlers: map[string]func(string, map[string]string, u8[], int) : int
+}
+
+func (b: *Local) Publish(subject: string, id: string, headers: map[string]string, data: u8[]) {
+    if (b.handlers.has(subject)) { b.handlers[subject](subject, headers, data, 1) }
+}
+
+func (b: *Local) Subscribe(subject: string, group: string, wait: int, deliveries: int, workers: int,
+                           h: func(string, map[string]string, u8[], int) : int) {
+    b.handlers[subject] = h
+}
+
+func (b: *Local) Close() { }
+
+func main() {
+    s := micro.New("orders")
+    s.Broker(new(Local))
+    s.On("orders.created", 1, func(m: *micro.Message) { @"received %1", json.Stringify(m.Data) })
+    s.Post("/orders", func(r: *micro.Request) {
+        _, err := r.Ctx.Publish(r.Ctx.Event("orders.created", json.Str("pen")))
+        if (err != null) { error(err) }
+        r.Text(201, "created")
+    }).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 > service.log 2>&1 &
+curl -s -w '\n' -X POST localhost:8080/orders
+sleep 0.5
+grep received service.log
+```
+
+```output
+created
+received "pen"
+```
+
 ### Service.On
 
 ```p21
@@ -752,8 +1684,46 @@ Receives the messages of a subject. The replicas of a service share them.
 - `workers` — how many messages to handle at the same time.
 - `h` — the handler. It has the same deadline as a request, `REQUEST_TIMEOUT_MS`.
 
+#### Example: From one subject to another
+
+Each payment received makes the order go to the next step. Start the broker with `nats-server -js`.
+
 ```p21
-s.On("payments.received", 8, received)
+use p21.json
+use p21@npinto21-dev/micro@v0
+use p21@npinto21-dev/nats@v0
+
+func main() {
+    s := micro.New("orders")
+    bus := nats.Connect("nats://127.0.0.1:4222")
+    bus.Stream("ORDERS", ["orders.>"])
+    bus.Stream("PAYMENTS", ["payments.>"])
+    s.Broker(bus)
+    s.On("payments.received", 8, func(m: *micro.Message) {
+        @"payment received: %1", json.Stringify(m.Data)
+        _, err := m.Ctx.Publish(m.Ctx.Event("orders.paid", m.Data))
+        if (err != null) { error(err) }
+    })
+    s.On("orders.paid", 8, func(m: *micro.Message) { @"now send it: %1", json.Stringify(m.Data) })
+    s.Post("/payments", func(r: *micro.Request) {
+        _, err := r.Ctx.Publish(r.Ctx.Event("payments.received", json.Str("order 7")))
+        if (err != null) { error(err) }
+        r.NoContent()
+    }).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 > service.log 2>&1 &
+curl -s -X POST localhost:8080/payments
+sleep 1
+grep -E '^(payment|now)' service.log
+```
+
+```output
+payment received: "order 7"
+now send it: "order 7"
 ```
 
 ### Message
@@ -776,6 +1746,52 @@ A received message.
 - `Data` — the JSON body.
 - `Attempt` — 1 on the first delivery.
 
+#### Example: Giving up on a message that cannot be read
+
+The kind `invalid` says that repeating will not help. The message goes to `dlq.orders.created`.
+
+```p21
+use p21.json
+use p21@npinto21-dev/micro@v0
+use p21@npinto21-dev/nats@v0
+
+func created(m: *micro.Message) {
+    if (m.Data.Get("product").Str() == "") {
+        @"%m.Subject, delivery %m.Attempt: no product"
+        error("the order has no product", "invalid")
+    }
+    @"%m.Subject, delivery %m.Attempt: %1", m.Data.Get("product").Str()
+}
+
+func main() {
+    s := micro.New("stock")
+    bus := nats.Connect("nats://127.0.0.1:4222")
+    bus.Stream("ORDERS", ["orders.>"])
+    s.Broker(bus)
+    s.On("orders.created", 1, created)
+    s.Post("/try", func(r: *micro.Request) {
+        for (body in ['{"product": "pen"}', '{}']) {
+            _, err := r.Ctx.Publish(r.Ctx.Event("orders.created", json.Parse(body)))
+            if (err != null) { error(err) }
+        }
+        r.NoContent()
+    }).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 > service.log 2>&1 &
+curl -s -X POST localhost:8080/try
+sleep 1
+grep '^orders' service.log
+```
+
+```output
+orders.created, delivery 1: pen
+orders.created, delivery 1: no product
+```
+
 ### Event
 
 ```p21
@@ -795,6 +1811,35 @@ in a table.
 - `Headers` — the CloudEvents attributes and the trace.
 - `Data` — the JSON body, as text.
 
+#### Example: Keeping an event to send later
+
+The event goes into the table as text, in the same transaction as the order. A job reads it back and
+publishes it.
+
+```p21
+use p21.json
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    e := s.Ctx().Event("orders.created", json.Str("pen"))
+    saved := json.Stringify(e.toObject())
+
+    again := fromObject(micro.Event, json.Parse(saved))
+    @"%again.Subject %again.Data"
+    @again.Id == e.Id
+}
+```
+
+```sh
+p21c run main.p21
+```
+
+```output
+orders.created "pen"
+true
+```
+
 ### Ctx.Event
 
 ```p21
@@ -806,11 +1851,32 @@ Creates an event in the current trace, without sending it.
 - `subject` — the destination.
 - `data` — the JSON body.
 
+#### Example: What goes with a message
+
+The event has an identifier of its own and the trace of who created it.
+
 ```p21
-order := Order{ Id: id, Product: "pen" }
-e := ctx.Event("orders.created", order.toObject())
-_, err := ctx.Publish(e)
-if (err != null) { error(err) }
+use p21.json
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    e := s.Ctx().Event("orders.created", json.Str("pen"))
+    @"%e.Subject %e.Data"
+    for (name in ["ce-type", "ce-source"]) { @"%name: %1", e.Headers[name] }
+    @len(e.Id) > 0
+}
+```
+
+```sh
+p21c run main.p21
+```
+
+```output
+orders.created "pen"
+ce-type: orders.created
+ce-source: /orders
+true
 ```
 
 ### Service.Publish, Ctx.Publish
@@ -824,6 +1890,46 @@ Send an event. They return without an error only after the broker confirms it, a
 raise `unavailable` when it does not.
 
 - `e` — the event.
+
+#### Example: Saying when the broker is not there
+
+Without a broker, or when it does not confirm, the error is `unavailable` and the answer 503.
+
+```p21
+use p21.json
+use p21@npinto21-dev/micro@v0
+
+type Broken { }
+
+func (b: *Broken) Publish(subject: string, id: string, headers: map[string]string, data: u8[]) {
+    error("the broker does not answer", "nats")
+}
+
+func (b: *Broken) Subscribe(subject: string, group: string, wait: int, deliveries: int, workers: int,
+                            h: func(string, map[string]string, u8[], int) : int) { }
+
+func (b: *Broken) Close() { }
+
+func main() {
+    s := micro.New("orders")
+    s.Broker(new(Broken))
+    s.Post("/orders", func(r: *micro.Request) {
+        _, err := r.Ctx.Publish(r.Ctx.Event("orders.created", json.Str("pen")))
+        if (err != null) { error(err) }
+        r.Text(201, "created")
+    }).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w '%{http_code}\n' -o /dev/null -X POST localhost:8080/orders
+```
+
+```output
+503
+```
 
 ### Broker
 
@@ -863,10 +1969,35 @@ Every replica runs the job. Make it safe to run in several at once, for example
 with `FOR UPDATE SKIP LOCKED` in PostgreSQL. Jobs need `WORKERS=1` and are not
 traced.
 
+#### Example: Counting every fifth of a second
+
+In a real service the interval is longer, such as 60000 for one minute.
+
 ```p21
-s.Every(60000, "cleanup", func(ctx: micro.Ctx) {
-    ctx.Info("cleaning up", json.Null())
-})
+use p21@npinto21-dev/micro@v0
+
+runs := 0
+
+func main() {
+    s := micro.New("cleaner")
+    s.Every(200, "cleanup", func(ctx: micro.Ctx) {
+        runs++
+        if (runs <= 3) { @"cleaning, time number %runs" }
+    })
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 > service.log 2>&1 &
+sleep 1.5
+grep cleaning service.log
+```
+
+```output
+cleaning, time number 1
+cleaning, time number 2
+cleaning, time number 3
 ```
 
 ### Service.Ctx
@@ -878,10 +2009,36 @@ func (*Service) Ctx() : Ctx
 Returns a context outside any request, message or job, with a new trace. Use it at
 start-up and in tests.
 
+#### Example: Reading something before starting
+
+The service only starts if the other one answers.
+
 ```p21
-v, err := s.Ctx().Call("customers", "GET", "/customers/1", json.Null())
-if (err != null) { error(err) }
-@json.Stringify(v)
+use p21.json
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New(micro.Env("NAME", "orders"))
+    s.Anonymous()
+    s.Get("/currency", func(r: *micro.Request) { r.JSON(200, json.Str("EUR")) })
+    if (s.Name == "orders") {
+        v, err := s.Ctx().Call("settings", "GET", "/currency", json.Null())
+        if (err != null) { error(err) }
+        currency := v.Str()
+        s.Get("/price", func(r: *micro.Request) { r.Text(200, "3 " + currency) })
+    }
+    s.Run()
+}
+```
+
+```sh
+NAME=settings PORT=8081 p21c run main.p21 &
+SETTINGS_URL=http://localhost:8081 p21c run main.p21 &
+curl -s -w '\n' localhost:8080/price
+```
+
+```output
+3 EUR
 ```
 
 ## Databases
@@ -903,19 +2060,24 @@ function reaches the caller with the same kind.
 - `statement` — the statement, recorded in the trace. Use placeholders, never values.
 - `f` — the function that does the work.
 
+#### Example: Reading an order from PostgreSQL
+
+Each query appears in the trace with its time.
+
 ```p21
 use p21.db
+use p21.str
 use p21@npinto21-dev/pg@v0
 use p21@npinto21-dev/micro@v0
 
-const FIND := "SELECT product FROM orders WHERE id = $1"
+const FIND := "SELECT product FROM micro_orders WHERE id = $1"
 
 func product(ctx: micro.Ctx, pool: *pg.Pool, id: int) : string {
     found := db.Result{}
     _, err := ctx.DB("postgresql", FIND, func() {
-        x, e := pool.Query(FIND, [db.Int(id)])
-        if (e != null) { error(e) }
-        found = x
+        rows, failed := pool.Query(FIND, [db.Int(id)])
+        if (failed != null) { error(failed) }
+        found = rows
     })
     if (err != null) { error(err) }
     if (len(found.Rows) == 0) { error("no such order", "notfound") }
@@ -924,14 +2086,30 @@ func product(ctx: micro.Ctx, pool: *pg.Pool, id: int) : string {
 
 func main() {
     s := micro.New("orders")
-    pool := pg.NewPool(micro.EnvRequired("DATABASE_URL"), 10)
+    pool := pg.NewPool("postgres://postgres:secret@127.0.0.1:5432/postgres", 10)
+    pool.Exec("CREATE TABLE IF NOT EXISTS micro_orders (id int PRIMARY KEY, product text)", [])
+    pool.Exec("INSERT INTO micro_orders VALUES (1, 'pen') ON CONFLICT DO NOTHING", [])
+
     s.Get("/orders/:id/product", func(r: *micro.Request) {
-        name, err := product(r.Ctx, &pool, 1)
+        id, wrong := str.ToInt(r.Param("id"))
+        if (wrong != null) { error("the id must be a number", "badrequest") }
+        name, err := product(r.Ctx, &pool, id)
         if (err != null) { error(err) }
         r.Text(200, name)
-    })
+    }).Anonymous()
     s.Run()
 }
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w ' %{http_code}\n' localhost:8080/orders/1/product
+curl -s -w '%{http_code}\n' -o /dev/null localhost:8080/orders/9/product
+```
+
+```output
+pen 200
+404
 ```
 
 ## Traces, metrics and logs
@@ -974,10 +2152,40 @@ Write a log line linked to the current trace. `LOG_LEVEL` sets the minimum level
 - `msg` — a constant text. Put what varies in the fields.
 - `fields` — a JSON object, or `json.Null()`.
 
+#### Example: One line for each order
+
+The text is always the same, and what changes goes in the fields: it is easier to search. `Debug`
+only appears with `LOG_LEVEL=DEBUG`.
+
 ```p21
-f := json.Object()
-f.Set("order.id", json.Int(id))
-ctx.Info("order created", f)
+use p21.json
+use p21@npinto21-dev/micro@v0
+
+func create(r: *micro.Request) {
+    f := json.Object()
+    f.Set("order.id", json.Int(42))
+    r.Ctx.Debug("checking the stock", f)
+    r.Ctx.Info("order created", f)
+    r.Ctx.Warn("the stock is low", f)
+    r.Text(201, "created")
+}
+
+func main() {
+    s := micro.New("orders")
+    s.Post("/orders", create).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 > service.log 2>&1 &
+curl -s -o /dev/null -X POST localhost:8080/orders
+grep 'order.id' service.log
+```
+
+```output
+{"time":"...","level":"INFO","service":"orders","msg":"order created","trace_id":"...","span_id":"...","order.id":42}
+{"time":"...","level":"WARN","service":"orders","msg":"the stock is low","trace_id":"...","span_id":"...","order.id":42}
 ```
 
 ### Service.Info, Service.Warn, Service.Error
@@ -993,6 +2201,32 @@ The same outside a request, with no trace.
 - `msg` — the text.
 - `fields` — a JSON object, or `json.Null()`.
 
+#### Example: Saying how the service was started
+
+These lines belong to no request, so they have no trace.
+
+```p21
+use p21.json
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    f := json.Object()
+    f.Set("region", json.Str(micro.Env("REGION", "eu-west")))
+    s.Info("starting", f)
+    if (micro.Env("BACKUP_URL", "") == "") { s.Warn("there is no backup", json.Null()) }
+}
+```
+
+```sh
+p21c run main.p21
+```
+
+```output
+{"time":"...","level":"INFO","service":"orders","msg":"starting","region":"eu-west"}
+{"time":"...","level":"WARN","service":"orders","msg":"there is no backup"}
+```
+
 ### Ctx.Count, Service.Count
 
 ```p21
@@ -1006,10 +2240,48 @@ Add to a business counter.
 - `n` — how much to add.
 - `attrs` — a JSON object, or `json.Null()`. Use attributes with few possible values, never identifiers: a service keeps at most 2000 series.
 
+#### Example: Counting orders by channel
+
+The same program is started twice: once as the service, and once in the place of the Collector, to
+show what arrives there.
+
 ```p21
-a := json.Object()
-a.Set("channel", json.Str("web"))
-ctx.Count("orders.created", 1, a)
+use p21.json
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    s.Anonymous()
+    s.Post("/orders", func(r: *micro.Request) {
+        a := json.Object()
+        a.Set("channel", json.Str("web"))
+        r.Ctx.Count("orders.created", 1, a)
+        r.NoContent()
+    })
+    s.Post("/v1/metrics", func(r: *micro.Request) {
+        for (m in r.HTTP.BodyJSON().Get("resourceMetrics").At(0).Get("scopeMetrics").At(0).Get("metrics").Items) {
+            if (m.Get("name").Str() != "orders.created") { continue }
+            @"orders.created = %1", m.Get("sum").Get("dataPoints").At(0).Get("asInt").Str()
+        }
+        r.NoContent()
+    })
+    s.Run()
+}
+```
+
+```sh
+PORT=8081 p21c run main.p21 > collector.log 2>&1 &
+export OTEL_SDK_DISABLED=false OTEL_TRACES_EXPORTER=none OTEL_LOGS_EXPORTER=none
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8081 OTEL_METRIC_EXPORT_INTERVAL=500
+p21c run main.p21 &
+curl -s -X POST localhost:8080/orders
+curl -s -X POST localhost:8080/orders
+sleep 2
+grep -m 1 'created = 2' collector.log
+```
+
+```output
+orders.created = 2
 ```
 
 ### Ctx.Span
@@ -1025,11 +2297,45 @@ failed and reaches the caller.
 - `name` — a constant name.
 - `f` — the function to measure.
 
+#### Example: Measuring one part of a request
+
+The function receives a context of its own: what it logs appears under the span. Its error reaches the caller.
+
 ```p21
-_, err := ctx.Span("calculate price", func(ctx: micro.Ctx) {
-    ctx.Debug("calculating", json.Null())
-})
-if (err != null) { error(err) }
+use p21.json
+use p21@npinto21-dev/micro@v0
+
+func price(ctx: micro.Ctx, product: string) : int {
+    total := 0
+    _, err := ctx.Span("calculate price", func(inside: micro.Ctx) {
+        inside.Info("calculating", json.Null())
+        if (product != "pen") { error("we do not sell " + product, "notfound") }
+        total = 3
+    })
+    if (err != null) { error(err) }
+    return total
+}
+
+func main() {
+    s := micro.New("orders")
+    s.Get("/price/:product", func(r: *micro.Request) {
+        total, err := price(r.Ctx, r.Param("product"))
+        if (err != null) { error(err) }
+        r.Text(200, $"%total")
+    }).Anonymous()
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w ' %{http_code}\n' localhost:8080/price/pen
+curl -s -w '%{http_code}\n' -o /dev/null localhost:8080/price/car
+```
+
+```output
+3 200
+404
 ```
 
 ## Running in production
@@ -1078,8 +2384,68 @@ out.
 
 - `check` — returns true when ready. An error counts as not ready.
 
+#### Example: Not ready until there is a place to write
+
+This service needs the folder `data`. Until it exists, `/readyz` answers 503 and the load balancer
+sends the requests to another replica. There is no need to restart it.
+
 ```p21
-s.Ready(func() : bool { return connected() })
+use p21.io
+use p21@npinto21-dev/micro@v0
+
+func can_write() : bool { return io.Exists("data") }
+
+func main() {
+    s := micro.New("orders")
+    s.Ready(can_write)
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w '%{http_code}\n' localhost:8080/readyz
+mkdir data
+curl -s -w '%{http_code}\n' localhost:8080/readyz
+```
+
+```output
+not ready
+503
+ok
+200
+```
+
+#### Example: Not ready without the database
+
+The query is the simplest one there is. An error counts as not ready, but catch it here to be able to log it.
+To see the 503, stop PostgreSQL while the service runs.
+
+```p21
+use p21.json
+use p21@npinto21-dev/micro@v0
+use p21@npinto21-dev/pg@v0
+
+func main() {
+    s := micro.New("orders")
+    pool := pg.NewPool("postgres://postgres:secret@127.0.0.1:5432/postgres", 10)
+    s.Ready(func() : bool {
+        _, err := pool.Query("SELECT 1", [])
+        if (err != null) { s.Warn("no database: " + err.message, json.Null()) }
+        return err == null
+    })
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w '%{http_code}\n' localhost:8080/readyz
+```
+
+```output
+ok
+200
 ```
 
 ## Settings
@@ -1171,9 +2537,30 @@ Returns a variable, or the default when it is empty or missing.
 - `name` — the variable.
 - `default` — the value to use instead.
 
+#### Example: A setting with a usual value
+
+The value comes from the environment, or from the file `.env`. The environment wins.
+
 ```p21
-region := micro.Env("REGION", "eu-west")
-@region
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    @"%s.Name in %1", micro.Env("REGION", "eu-west")
+}
+```
+
+```sh
+p21c run main.p21
+echo "REGION=eu-north" > .env
+p21c run main.p21
+REGION=us-east p21c run main.p21
+```
+
+```output
+orders in eu-west
+orders in eu-north
+orders in us-east
 ```
 
 ### EnvInt
@@ -1187,6 +2574,36 @@ Returns a whole number. Text or a negative number is an error of kind `config`.
 - `name` — the variable.
 - `default` — the value to use instead.
 
+#### Example: A limit that must be a number
+
+A wrong value stops the program at the start, and not in the middle of the night.
+
+```p21
+use p21.os
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    limit, err := micro.EnvInt("MAX_ORDERS", 100)
+    if (err != null) {
+        @err.message
+        os.Exit(1)
+    }
+    @"at most %limit orders"
+}
+```
+
+```sh
+p21c run main.p21
+MAX_ORDERS=20 p21c run main.p21
+MAX_ORDERS=many p21c run main.p21
+```
+
+```output
+at most 100 orders
+at most 20 orders
+MAX_ORDERS must be a positive number (got "many")
+```
+
 ### EnvBool
 
 ```p21
@@ -1199,6 +2616,28 @@ case; anything else is an error of kind `config`.
 - `name` — the variable.
 - `default` — the value to use instead.
 
+#### Example: Turning something on
+
+`on`, `true` and `1` mean the same.
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    if (micro.EnvBool("SEND_EMAILS", false)) { @"sending emails" } else { @"no emails" }
+}
+```
+
+```sh
+p21c run main.p21
+SEND_EMAILS=on p21c run main.p21
+```
+
+```output
+no emails
+sending emails
+```
+
 ### EnvRequired
 
 ```p21
@@ -1210,9 +2649,32 @@ names it.
 
 - `name` — the variable.
 
+#### Example: Refusing to start without a setting
+
+The message says which one is missing.
+
 ```p21
-url := micro.EnvRequired("DATABASE_URL")
-@len(url)
+use p21.os
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    url, err := micro.EnvRequired("DATABASE_URL")
+    if (err != null) {
+        @"%err.kind: %err.message"
+        os.Exit(1)
+    }
+    @"using %url"
+}
+```
+
+```sh
+p21c run main.p21
+DATABASE_URL=postgres://127.0.0.1/shop p21c run main.p21
+```
+
+```output
+config: DATABASE_URL is not set
+using postgres://127.0.0.1/shop
 ```
 
 ## Index

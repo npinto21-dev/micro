@@ -42,6 +42,66 @@ out.
 
 - `check` — returns true when ready. An error counts as not ready.
 
+### Example: Not ready until there is a place to write
+
+This service needs the folder `data`. Until it exists, `/readyz` answers 503 and the load balancer
+sends the requests to another replica. There is no need to restart it.
+
 ```p21
-s.Ready(func() : bool { return connected() })
+use p21.io
+use p21@npinto21-dev/micro@v0
+
+func can_write() : bool { return io.Exists("data") }
+
+func main() {
+    s := micro.New("orders")
+    s.Ready(can_write)
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w '%{http_code}\n' localhost:8080/readyz
+mkdir data
+curl -s -w '%{http_code}\n' localhost:8080/readyz
+```
+
+```output
+not ready
+503
+ok
+200
+```
+
+### Example: Not ready without the database
+
+The query is the simplest one there is. An error counts as not ready, but catch it here to be able to log it.
+To see the 503, stop PostgreSQL while the service runs.
+
+```p21
+use p21.json
+use p21@npinto21-dev/micro@v0
+use p21@npinto21-dev/pg@v0
+
+func main() {
+    s := micro.New("orders")
+    pool := pg.NewPool("postgres://postgres:secret@127.0.0.1:5432/postgres", 10)
+    s.Ready(func() : bool {
+        _, err := pool.Query("SELECT 1", [])
+        if (err != null) { s.Warn("no database: " + err.message, json.Null()) }
+        return err == null
+    })
+    s.Run()
+}
+```
+
+```sh
+p21c run main.p21 &
+curl -s -w '%{http_code}\n' localhost:8080/readyz
+```
+
+```output
+ok
+200
 ```

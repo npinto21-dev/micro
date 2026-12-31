@@ -85,9 +85,30 @@ Returns a variable, or the default when it is empty or missing.
 - `name` — the variable.
 - `default` — the value to use instead.
 
+### Example: A setting with a usual value
+
+The value comes from the environment, or from the file `.env`. The environment wins.
+
 ```p21
-region := micro.Env("REGION", "eu-west")
-@region
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    s := micro.New("orders")
+    @"%s.Name in %1", micro.Env("REGION", "eu-west")
+}
+```
+
+```sh
+p21c run main.p21
+echo "REGION=eu-north" > .env
+p21c run main.p21
+REGION=us-east p21c run main.p21
+```
+
+```output
+orders in eu-west
+orders in eu-north
+orders in us-east
 ```
 
 ## EnvInt
@@ -97,6 +118,36 @@ Returns a whole number. Text or a negative number is an error of kind `config`.
 - `name` — the variable.
 - `default` — the value to use instead.
 
+### Example: A limit that must be a number
+
+A wrong value stops the program at the start, and not in the middle of the night.
+
+```p21
+use p21.os
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    limit, err := micro.EnvInt("MAX_ORDERS", 100)
+    if (err != null) {
+        @err.message
+        os.Exit(1)
+    }
+    @"at most %limit orders"
+}
+```
+
+```sh
+p21c run main.p21
+MAX_ORDERS=20 p21c run main.p21
+MAX_ORDERS=many p21c run main.p21
+```
+
+```output
+at most 100 orders
+at most 20 orders
+MAX_ORDERS must be a positive number (got "many")
+```
+
 ## EnvBool
 
 Returns a boolean. It accepts `true`, `1`, `on`, `false`, `0` and `off`, in any
@@ -105,6 +156,28 @@ case; anything else is an error of kind `config`.
 - `name` — the variable.
 - `default` — the value to use instead.
 
+### Example: Turning something on
+
+`on`, `true` and `1` mean the same.
+
+```p21
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    if (micro.EnvBool("SEND_EMAILS", false)) { @"sending emails" } else { @"no emails" }
+}
+```
+
+```sh
+p21c run main.p21
+SEND_EMAILS=on p21c run main.p21
+```
+
+```output
+no emails
+sending emails
+```
+
 ## EnvRequired
 
 Returns a variable that must exist. When it is missing, an error of kind `config`
@@ -112,7 +185,30 @@ names it.
 
 - `name` — the variable.
 
+### Example: Refusing to start without a setting
+
+The message says which one is missing.
+
 ```p21
-url := micro.EnvRequired("DATABASE_URL")
-@len(url)
+use p21.os
+use p21@npinto21-dev/micro@v0
+
+func main() {
+    url, err := micro.EnvRequired("DATABASE_URL")
+    if (err != null) {
+        @"%err.kind: %err.message"
+        os.Exit(1)
+    }
+    @"using %url"
+}
+```
+
+```sh
+p21c run main.p21
+DATABASE_URL=postgres://127.0.0.1/shop p21c run main.p21
+```
+
+```output
+config: DATABASE_URL is not set
+using postgres://127.0.0.1/shop
 ```
