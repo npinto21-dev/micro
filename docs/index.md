@@ -25,7 +25,7 @@ func main() {
 ```sh
 p21c mod tidy .
 OTEL_SDK_DISABLED=true p21c run main.p21
-curl localhost:8080/hello/ana
+curl localhost:8080/hello/brigitte
 ```
 
 `OTEL_SDK_DISABLED=true` is for a machine without an OpenTelemetry Collector.
