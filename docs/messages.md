@@ -76,7 +76,7 @@ func main() {
 ```sh
 p21c run main.p21 > service.log 2>&1 &
 curl -s -w '\n' -X POST localhost:8080/orders
-sleep 0.5
+sleep 1
 grep received service.log
 ```
 

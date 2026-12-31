@@ -1213,6 +1213,7 @@ ADMIN=$(curl -s 'localhost:8081/token?sub=brigitte&roles=admin')
 CLERK=$(curl -s 'localhost:8081/token?sub=nuno&roles=clerk')
 curl -s -o /dev/null -X DELETE -H "authorization: Bearer $ADMIN" localhost:8080/orders/1
 curl -s -o /dev/null -X DELETE -H "authorization: Bearer $CLERK" localhost:8080/orders/1
+sleep 1
 grep -oE '"audit.action".*"audit.issuer":"[a-z]*"' service.log
 ```
 
@@ -1254,6 +1255,7 @@ func main() {
 ```sh
 p21c run main.p21 > service.log 2>&1 &
 curl -s -o /dev/null -X POST localhost:8080/orders
+sleep 1
 grep -oE '"order.id".*"audit.outcome":"[a-z]*"' service.log
 ```
 
@@ -1663,7 +1665,7 @@ func main() {
 ```sh
 p21c run main.p21 > service.log 2>&1 &
 curl -s -w '\n' -X POST localhost:8080/orders
-sleep 0.5
+sleep 1
 grep received service.log
 ```
 
@@ -2180,6 +2182,7 @@ func main() {
 ```sh
 p21c run main.p21 > service.log 2>&1 &
 curl -s -o /dev/null -X POST localhost:8080/orders
+sleep 1
 grep 'order.id' service.log
 ```
 
