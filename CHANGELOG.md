@@ -6,6 +6,7 @@
   - `Service.Authenticate` lets the service say who is calling, for example with a session in a cookie.
   - `Service.VerifyToken` checks a token that does not come in the `authorization` header.
   - Errors of kind `busy`, from `sqlite` 0.2, give 503.
+  - A service with a job of `Service.Every` stops at once; it waited until the next run of the job.
 
 ## 0.7
 

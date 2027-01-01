@@ -156,8 +156,7 @@ func (s: *Service) start_background() {
 func (s: *Service) run_job(j: job) {
     failed := ""
     while (not s.stopping) {
-        _, err := async.Sleep(j.ms)
-        if (err != null) { return }
+        if (not s.rest(j.ms)) { return }
         ctx := s.context_of("")
         ctx.sampled = false
         f := j.f
@@ -168,6 +167,19 @@ func (s: *Service) run_job(j: job) {
         if (o.kind != "" and o.message != failed) { s.Error($"job %j.name: %o.message", json.Null()) }
         failed = o.message
     }
+}
+
+const _STEP := 200
+
+// In steps, so that a job of every hour does not hold the service when it stops.
+func (s: *Service) rest(ms: int) : bool {
+    for (left := ms; left > 0; left -= _STEP) {
+        step := _STEP
+        if (left < step) { step = left }
+        _, err := async.Sleep(step)
+        if (err != null or s.stopping) { return false }
+    }
+    return true
 }
 
 func (s: *Service) stop_background() {
