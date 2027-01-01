@@ -1,4 +1,4 @@
-package micro@0.7
+package micro@0.8
 
 use p21.server
 use p21.json
@@ -65,15 +65,16 @@ func (s: *Service) is_anonymous(r: *Route) : bool {
 
 func (s: *Service) check_access() {
     if (s.access.anonymous and not s.access.open()) { error("the service is Anonymous() and also asks for a scope, role or issuer", "config") }
+    if (s.hasAuthenticator and s.auth.off) { error("AUTH=off does not apply to a service with its own Authenticate", "config") }
     needed := false
     for (r in s.routes) {
         if (r.access.anonymous and not r.access.open()) { error($"%r.Method %r.Path is Anonymous() and also asks for a scope, role or issuer", "config") }
         if (not s.is_anonymous(r)) { needed = true }
-        for (x in r.access.issuers) { if (not s.auth.off and not s.auth.named(x)) { error($"%r.Method %r.Path: issuer \"%x\" is not in AUTH_ISSUERS", "config") } }
+        for (x in r.access.issuers) { if (not s.auth.off and not s.hasAuthenticator and not s.auth.named(x)) { error($"%r.Method %r.Path: issuer \"%x\" is not in AUTH_ISSUERS", "config") } }
     }
-    for (x in s.access.issuers) { if (not s.auth.off and not s.auth.named(x)) { error($"issuer \"%x\" is not in AUTH_ISSUERS", "config") } }
+    for (x in s.access.issuers) { if (not s.auth.off and not s.hasAuthenticator and not s.auth.named(x)) { error($"issuer \"%x\" is not in AUTH_ISSUERS", "config") } }
     if (s.credentials.id != "" and not s.auth.off and not s.auth.named(s.credentials.issuer)) { error($"AUTH_CLIENT_ISSUER \"%s.credentials.issuer\" is not in AUTH_ISSUERS", "config") }
-    if (needed and not s.auth.off and len(s.auth.issuers) == 0) {
+    if (needed and not s.auth.off and not s.hasAuthenticator and len(s.auth.issuers) == 0) {
         error("set AUTH_ISSUER and AUTH_AUDIENCE (or AUTH_ISSUERS), or AUTH=off to run without authentication", "config")
     }
 }

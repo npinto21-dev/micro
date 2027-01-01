@@ -1,4 +1,4 @@
-package micro@0.7
+package micro@0.8
 
 use p21.http
 use p21.json
@@ -8,7 +8,7 @@ use p21.async
 use p21.crypto
 use p21.encoding
 
-const _VERSION := "0.7"
+const _VERSION := "0.8"
 const _MAX_QUEUE := 4096
 const _MAX_BATCH := 512
 

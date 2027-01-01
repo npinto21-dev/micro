@@ -1,4 +1,4 @@
-package micro@0.7
+package micro@0.8
 
 use p21.http
 use p21.json
@@ -199,10 +199,12 @@ func (a: *issuer) subject_of(claims: json.Value) : string {
     return id
 }
 
-func (s: *Service) authenticate(q: *Request) {
-    h := q.Header("authorization")
-    if (not str.StartsWith(str.Lower(h), "bearer ")) { error("a bearer token is required", "unauthorized") }
-    token := str.Trim(str.Sub(h, 7, len(h)))
+type verified {
+    issuer: *issuer
+    claims: json.Value
+}
+
+func (s: *Service) verify(token: string) : verified {
     // Unverified: only selects the issuer. verify() checks everything.
     unverified, derr := jwt.Decode(token)
     if (derr != null) { error("malformed token", "unauthorized") }
@@ -211,6 +213,34 @@ func (s: *Service) authenticate(q: *Request) {
     i := s.auth.issuers[iss]
     claims, err := i.verify(token)
     if (err != null) { error(err) }
+    return verified{ issuer: i, claims: claims }
+}
+
+func (s: *Service) VerifyToken(token: string) : json.Value {
+    v, err := s.verify(token)
+    if (err != null) { error(err) }
+    return v.claims
+}
+
+func (s: *Service) Authenticate(f: func(*Request)) {
+    s.authenticator = f
+    s.hasAuthenticator = true
+}
+
+func (s: *Service) authenticate(q: *Request) {
+    if (s.hasAuthenticator) {
+        q.HTTP.Values["authenticator"] = "own"
+        _, refused := s.authenticator(q)
+        if (refused != null) { error(refused) }
+        if (q.Ctx.Subject == "") { error("nobody is signed in", "unauthorized") }
+        return
+    }
+    h := q.Header("authorization")
+    if (not str.StartsWith(str.Lower(h), "bearer ")) { error("a bearer token is required", "unauthorized") }
+    v, err := s.verify(str.Trim(str.Sub(h, 7, len(h))))
+    if (err != null) { error(err) }
+    i := v.issuer
+    claims := v.claims
     q.Ctx.Claims = claims
     subject, serr := i.subject_of(claims)
     if (serr != null) { error(serr) }

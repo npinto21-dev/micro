@@ -14,7 +14,7 @@ status, and the answer is `application/problem+json` (RFC 9457).
 | `conflict` | 409 |
 | `invalid` | 422 |
 | `toomany` | 429 |
-| `unavailable` | 503 |
+| `unavailable`, `busy` | 503 |
 | `timeout` | 504 |
 | any other, or a panic | 500 |
 

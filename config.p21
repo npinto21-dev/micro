@@ -1,4 +1,4 @@
-package micro@0.7
+package micro@0.8
 
 use p21.os
 use p21.str

@@ -1,4 +1,4 @@
-package micro@0.7
+package micro@0.8
 
 use p21.server
 use p21.http
@@ -13,6 +13,8 @@ type Service {
     Server: server.Server
     checks: (func() : bool)[]
     auth: auth
+    authenticator: func(*Request)
+    hasAuthenticator: bool
     credentials: credentials
     access: access
     routes: (*Route)[]

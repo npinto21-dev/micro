@@ -2,7 +2,7 @@
   "schema": 1,
   "module": {
     "name": "micro",
-    "version": "0.7",
+    "version": "0.8",
     "imports": [
       "p21.server",
       "p21.net",
@@ -21,7 +21,7 @@
       "p21.io",
       "p21.env"
     ],
-    "interface": "f5bd678ccb1c03a3"
+    "interface": "7beeede3f09a7917"
   },
   "topics": [
     {
@@ -150,7 +150,7 @@
       "sections": [
         {
           "title": "",
-          "body": "Every route needs a valid token unless it says otherwise. Rules are declared\nwhere the route is registered, for one route or for the whole service, and are\nchecked before the handler runs.\n\n| Rule | Meaning |\n|---|---|\n| none | any valid token |\n| `.Anonymous()` | no token |\n| `.Scope(\"a\")`, repeated | the token has all the scopes |\n| `.Role(\"a\")`, repeated | the token has at least one of the roles |\n| `.Issuer(\"a\")`, repeated | the token comes from one of the named issuers |\n\nA missing or invalid token gets 401; a valid token without permission gets 403.\nService rules and route rules both apply. The start-up log lists each route\nwith its final rule.\n\nTokens are JWTs from OpenID Connect issuers such as Keycloak, Entra ID or Auth0.\nSigning keys are discovered, cached and refreshed.\n\n**One issuer**\n\n```sh\nAUTH_ISSUER=https://login.example.com/realms/shop\nAUTH_AUDIENCE=orders\n```\n\n**Several issuers**, for example staff and partners. Each one has its own keys\nand audiences, and a token from any other issuer is refused.\n\n```sh\nAUTH_ISSUERS=staff,partners\nAUTH_STAFF_ISSUER=https://login.example.com/realms/staff\nAUTH_STAFF_AUDIENCE=orders\nAUTH_PARTNERS_ISSUER=https://partners.example.com\nAUTH_PARTNERS_AUDIENCE=orders\n```\n\nA role is only as trustworthy as whoever granted it. With several issuers, add\n`.Issuer` to every route protected by a sensitive role or scope.\n\n**Custom claim names.** By default, scopes are read from `scope` and `scp`, roles\nfrom `roles` and `realm_access.roles`. When an issuer uses other names, list them,\nseparated by commas:\n\n```sh\nAUTH_ROLES_CLAIM=https://shop.example.com/roles,groups\nAUTH_SCOPES_CLAIM=permissions\n```\n\n| Issuer | Usual `AUTH_ROLES_CLAIM` |\n|---|---|\n| Keycloak, realm roles | the default |\n| Keycloak, client roles | `resource_access.<client>.roles` |\n| Entra ID, app roles | the default |\n| Entra ID, groups | `groups` (identifiers, not names) |\n| Auth0 | the namespaced claim added by your Action, such as `https://shop.example.com/roles` |\n| Amazon Cognito | `cognito:groups` |\n\n- The list replaces the default. Add the default names to it to keep them.\n- A `.` goes into a nested object. A claim whose own name has dots is found too.\n- The value is an array of strings, or one string separated by spaces. Roles given\n  as the keys of an object are not read.\n- With several issuers, set it for each: `AUTH_PARTNERS_ROLES_CLAIM`.\n- Only list claims that the issuer controls, never one that users can edit.\n\nThe code does not change: `.Role(\"admin\")` checks the values found there, and the\nhandler reads them in `ctx.Roles` and `ctx.Scopes`.\n\n**Another user identifier.** `ctx.Subject` is the `sub` claim. When the issuer\nidentifies users by another claim, name it:\n\n```sh\nAUTH_SUBJECT_CLAIM=oid\n```\n\nA token without that claim gets 401, so that users without an identifier are never\ntaken for one another. Choose a claim that never changes and is never reused, not\nan email. Services that call each other need the same setting, because each one\nreads the token for itself. Changing it later changes the identifier of every\nuser, including the ones already saved in your data.\n\nTo read any other claim, see [`Ctx`](calls.md).\n\n**Development without tokens**: `AUTH=off`. Every route is open and the service\nlogs a warning.\n\nRules that depend on data, such as \"only the owner sees this order\", belong in\nthe business code. Compare both `ctx.Issuer` and `ctx.Subject`, because a\nsubject is only unique within its issuer.",
+          "body": "Every route needs a valid token unless it says otherwise. Rules are declared\nwhere the route is registered, for one route or for the whole service, and are\nchecked before the handler runs.\n\n| Rule | Meaning |\n|---|---|\n| none | any valid token |\n| `.Anonymous()` | no token |\n| `.Scope(\"a\")`, repeated | the token has all the scopes |\n| `.Role(\"a\")`, repeated | the token has at least one of the roles |\n| `.Issuer(\"a\")`, repeated | the token comes from one of the named issuers |\n\nA missing or invalid token gets 401; a valid token without permission gets 403.\nService rules and route rules both apply. The start-up log lists each route\nwith its final rule.\n\nTokens are JWTs from OpenID Connect issuers such as Keycloak, Entra ID or Auth0.\nSigning keys are discovered, cached and refreshed.\n\n**One issuer**\n\n```sh\nAUTH_ISSUER=https://login.example.com/realms/shop\nAUTH_AUDIENCE=orders\n```\n\n**Several issuers**, for example staff and partners. Each one has its own keys\nand audiences, and a token from any other issuer is refused.\n\n```sh\nAUTH_ISSUERS=staff,partners\nAUTH_STAFF_ISSUER=https://login.example.com/realms/staff\nAUTH_STAFF_AUDIENCE=orders\nAUTH_PARTNERS_ISSUER=https://partners.example.com\nAUTH_PARTNERS_AUDIENCE=orders\n```\n\nA role is only as trustworthy as whoever granted it. With several issuers, add\n`.Issuer` to every route protected by a sensitive role or scope.\n\n**Custom claim names.** By default, scopes are read from `scope` and `scp`, roles\nfrom `roles` and `realm_access.roles`. When an issuer uses other names, list them,\nseparated by commas:\n\n```sh\nAUTH_ROLES_CLAIM=https://shop.example.com/roles,groups\nAUTH_SCOPES_CLAIM=permissions\n```\n\n| Issuer | Usual `AUTH_ROLES_CLAIM` |\n|---|---|\n| Keycloak, realm roles | the default |\n| Keycloak, client roles | `resource_access.<client>.roles` |\n| Entra ID, app roles | the default |\n| Entra ID, groups | `groups` (identifiers, not names) |\n| Auth0 | the namespaced claim added by your Action, such as `https://shop.example.com/roles` |\n| Amazon Cognito | `cognito:groups` |\n\n- The list replaces the default. Add the default names to it to keep them.\n- A `.` goes into a nested object. A claim whose own name has dots is found too.\n- The value is an array of strings, or one string separated by spaces. Roles given\n  as the keys of an object are not read.\n- With several issuers, set it for each: `AUTH_PARTNERS_ROLES_CLAIM`.\n- Only list claims that the issuer controls, never one that users can edit.\n\nThe code does not change: `.Role(\"admin\")` checks the values found there, and the\nhandler reads them in `ctx.Roles` and `ctx.Scopes`.\n\n**Another user identifier.** `ctx.Subject` is the `sub` claim. When the issuer\nidentifies users by another claim, name it:\n\n```sh\nAUTH_SUBJECT_CLAIM=oid\n```\n\nA token without that claim gets 401, so that users without an identifier are never\ntaken for one another. Choose a claim that never changes and is never reused, not\nan email. Services that call each other need the same setting, because each one\nreads the token for itself. Changing it later changes the identifier of every\nuser, including the ones already saved in your data.\n\nTo read any other claim, see [`Ctx`](calls.md).\n\n**Development without tokens**: `AUTH=off`. Every route is open and the service\nlogs a warning.\n\nRules that depend on data, such as \"only the owner sees this order\", belong in\nthe business code. Compare both `ctx.Issuer` and `ctx.Subject`, because a\nsubject is only unique within its issuer.\n\n**Without tokens in the browser.** A web application should not hold tokens: give it a cookie and check it with\n[Service.Authenticate](#serviceauthenticate).",
           "symbols": []
         },
         {
@@ -208,6 +208,20 @@
           "symbols": [
             "Service.Anonymous"
           ]
+        },
+        {
+          "title": "Service.Authenticate",
+          "body": "Uses your function to know who is calling, instead of a bearer token. It serves for sessions in a cookie and for API keys.\n\n- `f` — reads the request and fills in `Ctx.Subject`. It can also fill in `Ctx.Issuer`, `Ctx.Roles` and `Ctx.Scopes`, which the\n  rules of the routes then use. To refuse, give an error of kind `unauthorized`.\n\nIt runs for every route that is not anonymous. If it ends without a `Ctx.Subject`, the answer is 401. `AUTH=off` is refused at\nstart-up, so no setting can open the service.\n\n### Example: A session in a cookie\n\nSigning in checks a token once and gives a cookie. From then on, the cookie is enough.\n`issuer.p21` is in [Testing with tokens](#testing-with-tokens). A real service keeps the sessions in a database.\n\n```p21\nuse p21.crypto\nuse p21.encoding\nuse p21.server\nuse p21@npinto21-dev/micro@v0\n\nsessions : map[string]string = {}\n\nfunc main() {\n    s := micro.New(\"notes\")\n    s.Authenticate(func(r: *micro.Request) { r.Ctx.Subject = sessions[r.HTTP.Cookie(\"session\")] })\n    s.Post(\"/session\", func(r: *micro.Request) {\n        claims, err := s.VerifyToken(r.Header(\"x-id-token\"))\n        if (err != null) { error(err) }\n        id := encoding.Hex(crypto.RandomBytes(32))\n        sessions[id] = claims.Get(\"sub\").Str()\n        r.HTTP.SetCookie(server.Cookie{ Name: \"session\", Value: id, HttpOnly: true })\n        r.NoContent()\n    }).Anonymous()\n    s.Get(\"/notes\", func(r: *micro.Request) { r.Text(200, \"the notes of \" + r.Ctx.Subject) })\n    s.Run()\n}\n```\n\n```sh\nopenssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem\nopenssl pkey -in key.pem -pubout -out public.pem\nPORT=8081 p21c run issuer.p21 &\nAUTH_ISSUER=http://localhost:8081 AUTH_AUDIENCE=shop p21c run main.p21 &\nTOKEN=$(curl -s 'localhost:8081/token?sub=brigitte')\ncurl -s -w '%{http_code}\\n' -o /dev/null localhost:8080/notes\ncurl -s -w '%{http_code}\\n' -o /dev/null -X POST -H \"x-id-token: forged\" localhost:8080/session\ncurl -s -w '%{http_code}\\n' -c cookies -X POST -H \"x-id-token: $TOKEN\" localhost:8080/session\ncurl -s -w ' %{http_code}\\n' -b cookies localhost:8080/notes\n```\n\n```output\n401\n401\n204\nthe notes of brigitte 200\n```",
+          "symbols": [
+            "Service.Authenticate"
+          ]
+        },
+        {
+          "title": "Service.VerifyToken",
+          "body": "Checks a token from one of the configured issuers, as the routes do: signature, issuer, audience and dates. Gives its claims, or\nan error of kind `unauthorized`. It is for a token that does not come in the `authorization` header, such as the ID token of a\nsign-in. The `nonce` of a sign-in is for you to compare.\n\n- `token` — the token.",
+          "symbols": [
+            "Service.VerifyToken"
+          ]
         }
       ]
     },
@@ -244,7 +258,7 @@
       "sections": [
         {
           "title": "",
-          "body": "Handlers report failures with `error(message, kind)`. The kind decides the HTTP\nstatus, and the answer is `application/problem+json` (RFC 9457).\n\n| Kind | Status |\n|---|---|\n| `badrequest`, `json` | 400 |\n| `unauthorized` | 401 |\n| `forbidden` | 403 |\n| `notfound` | 404 |\n| `conflict` | 409 |\n| `invalid` | 422 |\n| `toomany` | 429 |\n| `unavailable` | 503 |\n| `timeout` | 504 |\n| any other, or a panic | 500 |\n\n```json\n{\"type\":\"about:blank\",\"title\":\"Not Found\",\"status\":404,\"detail\":\"no such order\",\"traceId\":\"4bf92f35...\"}\n```\n\nFor a 5xx the message stays in the logs and in the trace. The caller only gets\nthe title and the `traceId`, which finds the request in both.\n\nA panic ends that request with a 500 and the service keeps running.\n\nIn Pinto21 the direct caller must handle an error, or it becomes a panic. Pass it\non to keep its kind:\n\n### Example: One route for each kind of mistake\n\nThe caller knows what went wrong, except when the fault is in the service.\n\n```p21\nuse p21@npinto21-dev/micro@v0\n\nfunc find(r: *micro.Request) {\n    switch (r.Param(\"id\")) {\n        case \"1\" { r.Text(200, \"a pen\") }\n        case \"2\" { error(\"the disk is full\", \"io\") }\n        else { error(\"no such order\", \"notfound\") }\n    }\n}\n\nfunc main() {\n    s := micro.New(\"orders\")\n    s.Get(\"/orders/:id\", find).Anonymous()\n    s.Run()\n}\n```\n\n```sh\np21c run main.p21 &\nfor id in 1 2 3; do curl -s -w ' %{http_code}\\n' localhost:8080/orders/$id; done\n```\n\n```output\na pen 200\n{\"type\":\"about:blank\",\"title\":\"Internal Server Error\",\"status\":500,\"traceId\":\"...\"} 500\n{\"type\":\"about:blank\",\"title\":\"Not Found\",\"status\":404,\"detail\":\"no such order\",\"traceId\":\"...\"} 404\n```\n\n### Example: Passing an error on\n\nIn Pinto21 the direct caller must handle an error, or it becomes a panic. Pass it\non to keep its kind.\n\n```p21\nuse p21@npinto21-dev/micro@v0\n\nfunc price(product: string) : int {\n    if (product != \"pen\") { error(\"we do not sell \" + product, \"notfound\") }\n    return 3\n}\n\nfunc total(product: string, quantity: int) : int {\n    each, err := price(product)\n    if (err != null) { error(err) }\n    return each * quantity\n}\n\nfunc main() {\n    s := micro.New(\"orders\")\n    s.Get(\"/total/:product\", func(r: *micro.Request) {\n        sum, err := total(r.Param(\"product\"), 2)\n        if (err != null) { error(err) }\n        r.Text(200, $\"%sum\")\n    }).Anonymous()\n    s.Run()\n}\n```\n\n```sh\np21c run main.p21 &\ncurl -s -w ' %{http_code}\\n' localhost:8080/total/pen\ncurl -s -w ' %{http_code}\\n' localhost:8080/total/car\n```\n\n```output\n6 200\n{\"type\":\"about:blank\",\"title\":\"Not Found\",\"status\":404,\"detail\":\"we do not sell car\",\"traceId\":\"...\"} 404\n```",
+          "body": "Handlers report failures with `error(message, kind)`. The kind decides the HTTP\nstatus, and the answer is `application/problem+json` (RFC 9457).\n\n| Kind | Status |\n|---|---|\n| `badrequest`, `json` | 400 |\n| `unauthorized` | 401 |\n| `forbidden` | 403 |\n| `notfound` | 404 |\n| `conflict` | 409 |\n| `invalid` | 422 |\n| `toomany` | 429 |\n| `unavailable`, `busy` | 503 |\n| `timeout` | 504 |\n| any other, or a panic | 500 |\n\n```json\n{\"type\":\"about:blank\",\"title\":\"Not Found\",\"status\":404,\"detail\":\"no such order\",\"traceId\":\"4bf92f35...\"}\n```\n\nFor a 5xx the message stays in the logs and in the trace. The caller only gets\nthe title and the `traceId`, which finds the request in both.\n\nA panic ends that request with a 500 and the service keeps running.\n\nIn Pinto21 the direct caller must handle an error, or it becomes a panic. Pass it\non to keep its kind:\n\n### Example: One route for each kind of mistake\n\nThe caller knows what went wrong, except when the fault is in the service.\n\n```p21\nuse p21@npinto21-dev/micro@v0\n\nfunc find(r: *micro.Request) {\n    switch (r.Param(\"id\")) {\n        case \"1\" { r.Text(200, \"a pen\") }\n        case \"2\" { error(\"the disk is full\", \"io\") }\n        else { error(\"no such order\", \"notfound\") }\n    }\n}\n\nfunc main() {\n    s := micro.New(\"orders\")\n    s.Get(\"/orders/:id\", find).Anonymous()\n    s.Run()\n}\n```\n\n```sh\np21c run main.p21 &\nfor id in 1 2 3; do curl -s -w ' %{http_code}\\n' localhost:8080/orders/$id; done\n```\n\n```output\na pen 200\n{\"type\":\"about:blank\",\"title\":\"Internal Server Error\",\"status\":500,\"traceId\":\"...\"} 500\n{\"type\":\"about:blank\",\"title\":\"Not Found\",\"status\":404,\"detail\":\"no such order\",\"traceId\":\"...\"} 404\n```\n\n### Example: Passing an error on\n\nIn Pinto21 the direct caller must handle an error, or it becomes a panic. Pass it\non to keep its kind.\n\n```p21\nuse p21@npinto21-dev/micro@v0\n\nfunc price(product: string) : int {\n    if (product != \"pen\") { error(\"we do not sell \" + product, \"notfound\") }\n    return 3\n}\n\nfunc total(product: string, quantity: int) : int {\n    each, err := price(product)\n    if (err != null) { error(err) }\n    return each * quantity\n}\n\nfunc main() {\n    s := micro.New(\"orders\")\n    s.Get(\"/total/:product\", func(r: *micro.Request) {\n        sum, err := total(r.Param(\"product\"), 2)\n        if (err != null) { error(err) }\n        r.Text(200, $\"%sum\")\n    }).Anonymous()\n    s.Run()\n}\n```\n\n```sh\np21c run main.p21 &\ncurl -s -w ' %{http_code}\\n' localhost:8080/total/pen\ncurl -s -w ' %{http_code}\\n' localhost:8080/total/car\n```\n\n```output\n6 200\n{\"type\":\"about:blank\",\"title\":\"Not Found\",\"status\":404,\"detail\":\"we do not sell car\",\"traceId\":\"...\"} 404\n```",
           "symbols": []
         }
       ]
@@ -771,6 +785,24 @@
         "value"
       ],
       "topic": "audit"
+    },
+    {
+      "name": "Service.VerifyToken",
+      "kind": "method",
+      "signature": "func (*Service) VerifyToken(token: string) : json.Value",
+      "members": [
+        "token"
+      ],
+      "topic": "access"
+    },
+    {
+      "name": "Service.Authenticate",
+      "kind": "method",
+      "signature": "func (*Service) Authenticate(f: func(*Request))",
+      "members": [
+        "f"
+      ],
+      "topic": "access"
     },
     {
       "name": "Ctx.Call",
@@ -1304,6 +1336,12 @@
     }
   ],
   "changes": [
+    {
+      "version": "0.8",
+      "items": [
+        "0.8.0: - `Service.Authenticate` lets the service say who is calling, for example with a session in a cookie. - `Service.VerifyToken` checks a token that does not come in the `authorization` header. - Errors of kind `busy`, from `sqlite` 0.2, give 503."
+      ]
+    },
     {
       "version": "0.7",
       "items": [

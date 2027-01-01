@@ -1,4 +1,4 @@
-package micro@0.7
+package micro@0.8
 
 use p21.server
 use p21.json
@@ -12,7 +12,7 @@ func status_of(kind: string) : int {
     case "conflict" { return 409 }
     case "invalid" { return 422 }
     case "toomany" { return 429 }
-    case "unavailable" { return 503 }
+    case "unavailable", "busy" { return 503 }
     case "timeout" { return 504 }
     }
     return 500
@@ -44,7 +44,7 @@ func problem(c: *server.Ctx, status: int, detail: string) {
         if (err == null) { v.Set("errors", fields) }
     }
     v.Set("traceId", json.Str(c.Values["trace"]))
-    if (status == 401) { c.SetHeader("www-authenticate", "Bearer") }
+    if (status == 401 and not c.Values.has("authenticator")) { c.SetHeader("www-authenticate", "Bearer") }
     if (status == 429 or status == 503) { c.SetHeader("retry-after", "1") }
     c.Send(status, "application/problem+json", json.Stringify(v)#u8[])
 }

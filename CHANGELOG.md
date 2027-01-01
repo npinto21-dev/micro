@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8
+
+- 0.8.0:
+  - `Service.Authenticate` lets the service say who is calling, for example with a session in a cookie.
+  - `Service.VerifyToken` checks a token that does not come in the `authorization` header.
+  - Errors of kind `busy`, from `sqlite` 0.2, give 503.
+
 ## 0.7
 
 - `Route.Audit` records who did what in a route, with refusals and failures.
