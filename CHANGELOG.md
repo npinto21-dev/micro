@@ -7,6 +7,7 @@
   - `Service.VerifyToken` checks a token that does not come in the `authorization` header.
   - Errors of kind `busy`, from `sqlite` 0.2, give 503.
   - A service with a job of `Service.Every` stops at once; it waited until the next run of the job.
+  - With `TRUST_PROXY=true`, a request without `X-Forwarded-For` gave 500.
 
 ## 0.7
 

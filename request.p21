@@ -119,8 +119,10 @@ func client_ip(c: *server.Ctx, trustProxy: bool) : string {
     if (trustProxy) {
         list := str.Split(c.Header("x-forwarded-for"), ",")
         // Only the last address was written by the proxy; the client controls the others.
-        ip := str.Trim(list[len(list) - 1])
-        if (ip != "") { return ip }
+        if (len(list) > 0) {
+            ip := str.Trim(list[len(list) - 1])
+            if (ip != "") { return ip }
+        }
     }
     p := str.Split(c.Peer, ":")
     if (len(p) != 2) { return c.Peer }
